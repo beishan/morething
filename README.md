@@ -1,5 +1,7 @@
 # MoreThing
 
+[开发规范与常用命令](CONTRIBUTING.md) · [需求索引](docs/requirements/README.md) · [每日需求模板](docs/requirements/TEMPLATE.md) · [产品规划](DEVELOPMENT_PLAN.md)
+
 使用 Vue 3、TypeScript、Vite、Java 21、Spring Boot 和 PostgreSQL 的个人管理平台。
 
 当前入口展示后端和数据库状态。功能范围与开发顺序见 [开发规划](DEVELOPMENT_PLAN.md)。
