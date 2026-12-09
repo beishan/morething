@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+**/target/
+**/node_modules/
+**/dist/
+.DS_Store
+
+/data/
+/backend/data/
+
+/frontend/public/pdf-assets/
