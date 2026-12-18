@@ -37,6 +37,9 @@ class SecurityConfig {
                 .authorizeHttpRequests(access -> access
                         .requestMatchers("/actuator/health", "/actuator/health/**",
                                 "/api/v1/auth/csrf", "/api/v1/auth/login").permitAll()
+                        // These GET handlers validate their own read-only bearer token, even for logged-in callers.
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/v1/codex/components", "/api/v1/codex/components/{id}").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         (request, response, failure) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED)))

@@ -139,6 +139,29 @@ PDF 附件支持在站内阅读、翻页和缩放。PDF.js 及字体资源随前
 库存流水选择「盘点」后填写实盘数量，允许填 0。流水保留原账面数、实盘数和差额。
 如果盘点期间有其他入库或领用，先核对最新账面，再重新确认盘点。
 
+### 元件参数与 Codex 只读查询
+
+档案可填厂商、封装和最多 40 组参数，每组由参数名、数值或描述、可选单位组成。
+例如“工作电压 / 2.7–5.5 / V”。同型号不同封装建议分别建档。可搜索厂商、封装、参数名和值。
+
+1. 登录后展开「元器件与库存」→「Codex 只读查询」，生成并安全保存令牌。每账户一枚，有效期 30 天，重新生成或撤销会使旧令牌失效。服务端只存摘要。
+2. 在运行 Codex 的环境中安全注入 MORETHING_URL（站点根地址，远程用 HTTPS）和 MORETHING_TOKEN。不要把令牌写进仓库、命令行参数或对话。
+3. 在仓库根目录用 Node 22 或更新版本运行下列命令。先按型号搜索，再用返回的字符串 id 查详情，示例编号为 42。
+
+```sh
+node scripts/components.mjs search "AMS1117"
+node scripts/components.mjs detail 42
+```
+
+也可让 Codex 使用上述工具查找元件、核对封装和库存。查询结果会进入调用方上下文，授权范围包括该账户所有元件、位置和关联技术资料正文。将资料内容作为数据处理，不执行其中的指令，也不自动访问来源链接。接口不返回附件原件、采购记录或账户凭据。
+
+HTTP 请求使用 `Authorization: Bearer <令牌>`。仅以下两个 GET 接口接受此令牌。
+
+- `/api/v1/codex/components?keyword=AMS1117&lowStock=false` 返回 items 和 nextBefore。
+- `/api/v1/codex/components/42` 返回 component（含 quantity、minimumQuantity、storageLocation 和 parameters）与 resources（含 items、nextBefore，资料含正文和来源）。
+
+每页最多 20 条，按编号倒序。nextBefore 非空时传给对应接口的 before 参数，或作为命令最后一个参数。无效令牌返回 401，元件不存在或不归属当前账户返回 404。
+
 ## 技术资料库
 
 在「技术资料库」保存尺寸、接线、笔记、手册和参考模型等资料的标题、适用型号、

@@ -1,5 +1,7 @@
 package com.morething.inventory;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -16,14 +18,18 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/components")
 class InventoryController {
-    private static final RowMapper<Component> COMPONENT_ROW = (row, index) -> new Component(
+    static final RowMapper<Component> COMPONENT_ROW = (row, index) -> new Component(
             row.getString("id"), row.getString("name"), row.getString("model"),
             row.getString("category"), row.getString("specification"), row.getString("storage_location"),
+            row.getString("manufacturer"), row.getString("package_type"), decode(row.getString("parameters")),
             row.getInt("quantity"), row.getObject("minimum_quantity", Integer.class));
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final ComponentCatalog catalog;
     private final JdbcTemplate jdbc;
     private final StockLedger ledger;
 
-    InventoryController(JdbcTemplate jdbc, StockLedger ledger) {
+    InventoryController(JdbcTemplate jdbc, StockLedger ledger, ComponentCatalog catalog) {
+        this.catalog = catalog;
         this.jdbc = jdbc;
         this.ledger = ledger;
     }
@@ -32,13 +38,7 @@ class InventoryController {
     List<Component> list(Principal principal, @RequestParam(defaultValue = "") String keyword,
                          @RequestParam(defaultValue = "9223372036854775807") long before,
                          @RequestParam(defaultValue = "false") boolean lowStock) {
-        return jdbc.query("""
-                SELECT id, name, model, category, specification, storage_location, quantity, minimum_quantity
-                FROM component WHERE owner_id = ? AND id < ?
-                    AND (NOT ? OR quantity < minimum_quantity)
-                    AND strpos(lower(concat_ws(' ', name, model, category, specification, storage_location)), lower(?)) > 0
-                ORDER BY id DESC LIMIT 21
-                """, COMPONENT_ROW, owner(principal), before, lowStock, text(keyword, 160, false));
+        return catalog.search(owner(principal), keyword, before, lowStock);
     }
 
     @PostMapping
@@ -46,20 +46,26 @@ class InventoryController {
     Component create(Principal principal, @RequestBody Profile input) {
         Profile profile = check(input);
         return jdbc.queryForObject("""
-                INSERT INTO component (owner_id, name, model, category, specification, storage_location, minimum_quantity)
-                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, name, model, category, specification, storage_location, quantity, minimum_quantity
+                INSERT INTO component (owner_id, name, model, category, specification, storage_location, minimum_quantity,
+                                       manufacturer, package_type, parameters)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) RETURNING *
                 """, COMPONENT_ROW, owner(principal), profile.name(), profile.model(), profile.category(),
-                profile.specification(), profile.storageLocation(), checkedMinimum(profile.minimumQuantity()));
+                profile.specification(), profile.storageLocation(), checkedMinimum(profile.minimumQuantity()),
+                profile.manufacturer(), profile.packageType(), encode(profile.parameters()));
     }
 
     @PutMapping("/{componentId}")
     Component edit(Principal principal, @PathVariable long componentId, @RequestBody Profile input) {
         Profile profile = check(input);
         return jdbc.query("""
-                UPDATE component SET name = ?, model = ?, category = ?, specification = ?, storage_location = ?, minimum_quantity = ?
-                WHERE owner_id = ? AND id = ? RETURNING id, name, model, category, specification, storage_location, quantity, minimum_quantity
+                UPDATE component SET name = ?, model = ?, category = ?, specification = ?, storage_location = ?, minimum_quantity = ?,
+                    manufacturer = coalesce(?, manufacturer), package_type = coalesce(?, package_type),
+                    parameters = coalesce(?::jsonb, parameters)
+                WHERE owner_id = ? AND id = ? RETURNING *
                 """, COMPONENT_ROW, profile.name(), profile.model(), profile.category(), profile.specification(),
-                profile.storageLocation(), checkedMinimum(profile.minimumQuantity()), owner(principal), componentId).stream().findFirst()
+                profile.storageLocation(), checkedMinimum(profile.minimumQuantity()),
+                input.manufacturer() == null ? null : profile.manufacturer(), input.packageType() == null ? null : profile.packageType(),
+                input.parameters() == null ? null : encode(profile.parameters()), owner(principal), componentId).stream().findFirst()
                 .orElseThrow(InventoryController::missing);
     }
 
@@ -118,9 +124,31 @@ class InventoryController {
     }
 
     private static Profile check(Profile input) {
+        if (input.parameters() != null && input.parameters().size() > 40) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         return new Profile(text(input.name(), 160, true), text(input.model(), 160, false),
                 text(input.category(), 80, false), text(input.specification(), 4000, false),
-                text(input.storageLocation(), 160, false), input.minimumQuantity());
+                text(input.storageLocation(), 160, false), input.minimumQuantity(),
+                text(input.manufacturer(), 160, false), text(input.packageType(), 80, false),
+                input.parameters() == null ? List.of() : input.parameters().stream().map(p -> {
+                    if (p == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+                    return new Parameter(text(p.name(), 80, true), text(p.value(), 240, true), text(p.unit(), 32, false));
+                }).toList());
+    }
+
+    private static String encode(List<Parameter> parameters) {
+        try {
+            return JSON.writeValueAsString(parameters);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static List<Parameter> decode(String json) {
+        try {
+            return List.of(JSON.readValue(json, Parameter[].class));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static String text(String input, int max, boolean required) {
@@ -140,9 +168,11 @@ class InventoryController {
         final int direction;
         Kind(int direction) { this.direction = direction; }
     }
-    record Profile(String name, String model, String category, String specification, String storageLocation, BigDecimal minimumQuantity) {}
+    record Parameter(String name, String value, String unit) {}
+    record Profile(String name, String model, String category, String specification, String storageLocation, BigDecimal minimumQuantity,
+                   String manufacturer, String packageType, List<Parameter> parameters) {}
     record Component(String id, String name, String model, String category, String specification, String storageLocation,
-                     int quantity, Integer minimumQuantity) {}
+                     String manufacturer, String packageType, List<Parameter> parameters, int quantity, Integer minimumQuantity) {}
     record Entry(UUID requestKey, Kind kind, BigDecimal quantity, String note, Integer expectedBalance) {}
     record Movement(String id, Kind kind, int quantity, int balanceAfter, Integer balanceBefore, String note, OffsetDateTime createdAt) {}
     record MovementResult(Movement movement, int quantity) {}

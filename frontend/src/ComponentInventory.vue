@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { csrfHeaders } from './auth'
+import ComponentAccess from './ComponentAccess.vue'
 import ComponentStock from './ComponentStock.vue'
 import ComponentPurchases from './ComponentPurchases.vue'
 import TechnicalResources from './TechnicalResources.vue'
 
-interface Profile { name: string; model: string; category: string; specification: string; storageLocation: string; minimumQuantity: number | null }
+interface Parameter { name: string; value: string; unit: string }
+interface Profile {
+  manufacturer: string; packageType: string; parameters: Parameter[]
+  name: string; model: string; category: string; specification: string; storageLocation: string; minimumQuantity: number | null
+}
 interface Item extends Profile { id: string; quantity: number }
 const path = '/api/v1/components'
 const items = ref<Item[]>([])
@@ -33,7 +38,7 @@ const pageSize = 20
 const form = ref<Profile>(blank())
 
 function blank(): Profile {
-  return { name: '', model: '', category: '', specification: '', storageLocation: '', minimumQuantity: null }
+  return { manufacturer: '', packageType: '', parameters: [], name: '', model: '', category: '', specification: '', storageLocation: '', minimumQuantity: null }
 }
 
 async function load(append = false) {
@@ -70,6 +75,7 @@ function edit(item?: Item) {
   selected.value = item ?? null
   creating.value = !item
   form.value = item ? { name: item.name, model: item.model, category: item.category,
+    manufacturer: item.manufacturer, packageType: item.packageType, parameters: item.parameters.map(p => ({ ...p })),
     specification: item.specification, storageLocation: item.storageLocation, minimumQuantity: item.minimumQuantity } : blank()
 }
 
@@ -116,7 +122,7 @@ async function save() {
       <p v-if="busy && !ready" role="status">正在读取元器件</p>
       <template v-if="ready">
         <form @submit.prevent="search">
-          <label>搜索名称、型号、规格或位置
+          <label>搜索元件、厂商、封装、参数或位置
             <input v-model="keyword" maxlength="160" type="search" :disabled="busy">
           </label>
           <label class="toggle">
@@ -125,16 +131,30 @@ async function save() {
           </label>
           <button :disabled="busy" type="submit">搜索</button>
         </form>
+        <ComponentAccess />
         <button v-if="!creating && !selected" :disabled="busy" @click="edit()">添加元器件</button>
-        <form v-if="creating || selected" @submit.prevent="save">
+        <form class="profile" v-if="creating || selected" @submit.prevent="save">
           <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
           <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
           <label>型号<input v-model="form.model" maxlength="160" :disabled="busy"></label>
+          <label>厂商<input v-model="form.manufacturer" maxlength="160" :disabled="busy"></label>
+          <label>封装<input v-model="form.packageType" maxlength="80" placeholder="如 SOT-23" :disabled="busy"></label>
           <label>分类<input v-model="form.category" maxlength="80" :disabled="busy"></label>
           <label>收纳位置<input v-model="form.storageLocation" maxlength="160" :disabled="busy"></label>
           <label>最低库存<input v-model.number="form.minimumQuantity" type="number" min="0" max="2147483647"
             step="1" placeholder="留空时不提醒" :disabled="busy"></label>
-          <label>规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
+          <fieldset :disabled="busy">
+            <legend>技术参数</legend>
+            <div v-for="(p, i) in form.parameters" :key="i" class="parameter">
+              <label>参数名<input v-model="p.name" required pattern=".*\S.*" maxlength="80" placeholder="工作电压"></label>
+              <label>数值或描述<input v-model="p.value" required pattern=".*\S.*" maxlength="240" placeholder="2.7–5.5"></label>
+              <label>单位<input v-model="p.unit" maxlength="32" placeholder="V"></label>
+              <button type="button" :aria-label="'移除参数 ' + (i + 1)" @click="form.parameters.splice(i, 1)">移除</button>
+            </div>
+            <button v-if="form.parameters.length < 40" type="button"
+              @click="form.parameters.push({ name: '', value: '', unit: '' })">＋ 添加参数</button>
+          </fieldset>
+          <label class="wide">规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
           <div class="actions">
             <button :disabled="busy || !form.name.trim()" type="submit">保存档案</button>
             <button :disabled="busy" type="button" @click="closeForm">取消</button>
@@ -146,13 +166,18 @@ async function save() {
           <p v-if="item.minimumQuantity !== null" :class="{ warning: isLow(item) }">
             {{ isLow(item) ? '低库存 · ' : '' }}最低库存 {{ item.minimumQuantity }}
           </p>
-          <p v-if="item.model || item.category || item.storageLocation">{{ [item.model, item.category, item.storageLocation].filter(Boolean).join(' · ') }}</p>
+          <p v-if="item.manufacturer || item.packageType || item.model || item.category || item.storageLocation">{{ [item.model, item.manufacturer, item.packageType, item.category, item.storageLocation].filter(Boolean).join(' · ') }}</p>
+          <dl v-if="item.parameters.length">
+            <template v-for="(p, i) in item.parameters" :key="i">
+              <dt>{{ p.name }}</dt><dd>{{ p.value }} {{ p.unit }}</dd>
+            </template>
+          </dl>
           <p v-if="item.specification" class="specification">{{ item.specification }}</p>
           <button :disabled="busy || creating || !!selected" @click="edit(item)">编辑档案</button>
           <details @toggle="event => {
             if ((event.target as HTMLDetailsElement).open && !opened.includes(item.id)) opened.push(item.id)
           }">
-            <summary>库存流水</summary>
+            <summary>出入库、盘点与流水</summary>
             <ComponentStock v-if="opened.includes(item.id)" :component-id="item.id"
               :revision="stockRevisions[item.id] ?? 0" :quantity="item.quantity" @stock-changed="value => item.quantity = value" />
           </details>
@@ -187,5 +212,18 @@ article { padding-block: .75rem; border-top: 1px solid #d5dfea; overflow-wrap: a
 small { font-size: .85rem; color: #214b78; }
 textarea { font: inherit; padding: .65rem; }
 .specification { white-space: pre-wrap; }
-.actions { display: flex; gap: .5rem; }
+.profile { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.profile :is(h3, fieldset, .wide, .actions) { grid-column: 1 / -1; }
+.profile :is(label, fieldset, textarea) { min-width: 0; }
+fieldset { border: 1px solid #d5dfea; border-radius: .5rem; }
+.parameter { display: grid; grid-template-columns: 2fr 2fr 1fr auto; gap: .5rem; align-items: end; margin-bottom: .75rem; }
+.parameter button, .actions button + button { background: #edf3f9; color: #214b78; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+dl { display: grid; grid-template-columns: 38% 1fr; background: #f3f7fb; border-left: 3px solid #327575; }
+dt, dd { padding: .45rem .75rem; margin: 0; border-bottom: 1px solid white; }
+dt { color: #415e78; }
+dd { font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 36rem) {
+  .parameter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>
