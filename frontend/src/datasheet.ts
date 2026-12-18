@@ -10,15 +10,15 @@ export interface Sheet {
 
 const packages = /\b(?:TO|SOT|SOP|SSOP|TSSOP|MSOP|VSSOP|SOIC|DIP|PDIP|QFN|DFN|LQFP|TQFP|QFP|BGA|WSON|VSON|SC)[ -]?\d{1,4}[A-Z]?(?:-\d+)?\b/i
 const range = /(?:^|\s)([+±−-]?\d+(?:\.\d+)?)\s*([pnumkMGµμ]?(?:V|A|W|F|Hz|Ω|Ohms?|s|H)|°C|℃|%)\s*(?:to|至|[-–~…])\s*([+−-]?\d+(?:\.\d+)?)\s*\2(?=\s|$|[,;])/i
-const units = /(?:^|\s)([+±−-]?\d[\d.,+±−–~… /°-]*(?:(?:to|至)\s*[+−-]?\d[\d.]*)?)\s*([pnumkMGµμ]?(?:V|A|W|F|Hz|Ω|Ohms?|s|H)|°C|℃|%)(?=\s|$|[,;])/i
-const electrical = /volt|current|power|frequency|resistance|capacitance|temperature|电压|电流|功耗|功率|电阻|电容|频率|温度|^(?:V|I|R|C|F)[A-Z_]{1,8}\b/i
+const units = /(?:^|\s)([+±−-]?\d[\d.,+±−–~… /°-]*(?:(?:to|至)\s*[+−-]?\d[\d.]*)?)\s*([pnumkMGµμ]?(?:V|A|W|F|Hz|Ω|Ohms?|s|H)|°C|℃|bits?|%)(?=\s|$|[,;])/i
+const electrical = /resolution|conversion time|supply range|分辨率|转换时间|volt|current|power|frequency|resistance|capacitance|temperature|电压|电流|功耗|功率|电阻|电容|频率|温度|^(?:V|I|R|C|F)[A-Z_]{1,8}\b/i
 
 export function extract(lines: Line[]): Sheet {
   const sheet: Sheet = {
     model: '', modelPage: null, modelSource: '', packageType: '', packagePage: null, packageSource: '',
     parameters: [], pins: [],
   }
-  let pinRows = 0
+  let pinPage = 0
   let fallback: Line | undefined
   for (const line of lines) {
     const { text, page } = line
@@ -30,17 +30,29 @@ export function extract(lines: Line[]): Sheet {
       ?? text.match(/(?:封装|package)\s*[:：]\s*([^\s,，;]{2,40})/i)?.[1]
     if (pkg && !sheet.packageType) Object.assign(sheet, { packageType: pkg, packagePage: page, packageSource: text })
     if (page <= 2 && !fallback && /^[A-Z]{1,9}\d{2,}[A-Z0-9./+-]*\b/.test(text) && !packages.test(text.split(' ')[0])) fallback = line
-    if (/(?:pin\s*(?:no\b|number|name|description|function|assignment|configuration|definition)|引脚(?:号|名称|说明|定义|功能)|管脚)/i.test(text)) pinRows = 270
-    else if (/^(?:electrical|absolute maximum|recommended operating|电气特性|极限参数)/i.test(text)) pinRows = 0
-    const pin = text.match(/^(?:(pin|引脚)\s*)?([A-Z]?\d{1,3}|EP)(?:\s*[:：|]\s*|\s+)([A-Za-z_/~][A-Za-z0-9_+./#~-]{0,79})(?:\s*[:：|]\s*|\s+)?(.*)$/i)
-    if (pin && (pinRows || pin[1] || /^(?:GND|VCC|VIN|VOUT|VDD|VSS|EN|NC|ADJ)$/i.test(pin[3]))) {
-      if (sheet.pins.length < 256 && !sheet.pins.some(p => p.number === pin[2] && p.name === pin[3])) {
-        sheet.pins.push({ number: pin[2], name: pin[3], description: pin[4].slice(0, 240), page, source: text })
+    const row = text.replace(/[–—−]/g, '-')
+    if (/^(?:table\s+[\d.-]+\s+)?(?:pin\s*(?:no\b|number|name|description|function|assignment|definition)|引脚(?:号|名称|说明|定义|功能)|管脚)/i.test(row)) pinPage = page
+    if (/^(?:\d+(?:\.\d+)*\s+)?(?:electrical|absolute maximum|recommended operating|电气特性|极限参数)/i.test(row)) pinPage = 0
+    const numberFirst = row.match(/^(?:(pin|引脚)\s*)?([A-Z]?\d{1,3}|EP)(?:\s*[:：|]\s*|\s+)([A-Za-z_/~][A-Za-z0-9_+./#~-]{0,79})(?:\s*[:：|]\s*|\s+)?(.*)$/i)
+    // Pin tables often put the signal first, followed by separate columns for two packages.
+    const nameFirst = row.match(/^([A-Za-z][A-Za-z0-9_+./#-]{0,39}(?: [A-Z]{1,3})?)\s+(\d{1,3}|EP)(?:\s+(\d{1,3}))?(?:\s+|$)(.*)$/)
+    let pin: Pin | undefined
+    if (page === pinPage && nameFirst && !/^(?:dB|m?[VA]|Hz|Ω|ms|s|W)$/i.test(nameFirst[4])) {
+      const [, name, number, alternate, description] = nameFirst
+      const note = alternate ? '第 2 列脚号 ' + alternate + ' · ' : ''
+      pin = { number, name: name.replace(' ', ''), description: (note + description).slice(0, 240), page, source: text }
+    } else if (numberFirst && (numberFirst[1] || page === pinPage ||
+      /^(?:GND|VCC|VIN|VOUT|VDD|VSS|EN|NC|ADJ)$/i.test(numberFirst[3]))) {
+      const [, , number, name, description] = numberFirst
+      if (!/^\d+\s+[A-Za-z]/.test(description) && !/^(?:pin|table|note|figure|electrical)$/i.test(name)) {
+        pin = { number, name, description: description.slice(0, 240), page, source: text }
       }
+    }
+    if (pin) {
+      if (sheet.pins.length < 256 && !sheet.pins.some(p => p.number === pin.number && p.name === pin.name)) sheet.pins.push(pin)
       continue
     }
-    if (pinRows) pinRows--
-    const normalized = text.replace(/[:：=]/g, ' ')
+    const normalized = text.replace(/[:：=]/g, ' ').replace(/([µμ]) (?=[VAWs])/g, ' $1')
     const interval = range.exec(normalized)
     const match = interval ?? units.exec(normalized)
     if (match && match.index && electrical.test(text) && sheet.parameters.length < 40) {
@@ -102,7 +114,7 @@ export async function assist(sheet: Sheet, lines: Line[], signal: AbortSignal) {
   const model = (globalThis as typeof globalThis & { LanguageModel?: LocalModel }).LanguageModel
   if (!model || await model.availability() !== 'available') return '本机 AI 未就绪，已用文本规则提取'
   const candidates = lines.filter((l, i) => i < 12 || electrical.test(l.text) ||
-    /pin|package|part number|引脚|封装|型号|^\w?\d+\s+[A-Z]/i.test(l.text)).slice(0, 80)
+    /pin|package|part number|引脚|封装|型号|^\w?\d+\s+[A-Z]|^[A-Z][\w+–-]*\s+\d+\s/i.test(l.text)).slice(0, 80)
     .map(l => ({ page: l.page, text: l.text.slice(0, 150) }))
   const session = await model.create()
   const stop = () => session.destroy()

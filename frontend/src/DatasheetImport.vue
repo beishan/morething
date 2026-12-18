@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import { requestKey } from './inventory'
+import type { ScanOptions } from './readDatasheet'
 import { assist, extract, instructions, mergeCandidates, type Line, type Sheet } from './datasheet'
 
 const Reader = defineAsyncComponent(() => import('./ManualPdfReader.vue'))
 const props = defineProps<{ target?: { id: string; name: string; model: string; packageType: string } }>()
 const emit = defineEmits<{ close: []; saved: [id: string] }>()
 const sheet = ref<Sheet>()
+const repeated = computed(() => {
+  const numbers = sheet.value?.pins.map(p => p.number.trim().toUpperCase()).filter(Boolean) ?? []
+  return [...new Set(numbers.filter((n, i) => numbers.indexOf(n) !== i))]
+})
 const title = ref('')
 const name = ref('')
 const status = ref('')
@@ -19,6 +24,9 @@ const preview = ref(false)
 const url = ref('')
 const prompt = ref('')
 const answer = ref('')
+const scan = ref<ScanOptions>({ mode: 'auto', language: 'eng' })
+const ocrPages = ref<number[]>([])
+const scanNote = ref('')
 let source: Line[] = []
 let file: File
 let key: string
@@ -42,9 +50,11 @@ function supplement() {
   }
 }
 
-async function select(event: Event) {
-  const input = event.target as HTMLInputElement
-  const selected = input.files?.[0]
+function retry() {
+  if (!sheet.value || window.confirm('重新识别将替换当前草稿，继续吗？')) void select(file)
+}
+
+async function select(selected?: File) {
   if (!selected || parsing.value || saving.value) return
   file = selected
   prompt.value = ''
@@ -55,11 +65,17 @@ async function select(event: Event) {
   URL.revokeObjectURL(url.value)
   sheet.value = undefined
   parsing.value = true
+  scanNote.value = ''
+  ocrPages.value = []
   error.value = ''
   status.value = '正在本机打开 PDF…'
   try {
     const { readDatasheet } = await import('./readDatasheet')
-    const { lines, truncated } = await readDatasheet(file, controller.signal, message => status.value = message)
+    const { lines, truncated, scanned, skipped } = await readDatasheet(file, controller.signal,
+      message => status.value = message, { ...scan.value })
+    ocrPages.value = scanned
+    if (scanned.length) scanNote.value = 'OCR 页码 ' + scanned.join('、') + '。请核对正负号、小数点、单位和封装列。'
+    if (skipped.length) scanNote.value += ' 第 ' + skipped.join('、') + ' 页未识别出文字、加载失败或超过 20 页限制，已保留可用文字层。'
     controller.signal.throwIfAborted()
     source = lines
     const draft = extract(lines)
@@ -77,7 +93,6 @@ async function select(event: Event) {
   } catch (failure) {
     status.value = ''
     error.value = failure instanceof Error ? failure.message : '读取失败，请重新选择'
-    input.value = ''
   } finally {
     parsing.value = false
   }
@@ -114,10 +129,39 @@ async function save() {
     <header><h3>从数据手册录入</h3><button :disabled="saving" @click="emit('close')">取消</button></header>
     <p v-if="target">关联至 {{ target.name }} · {{ target.model }} {{ target.packageType }}，保留原档案与库存。</p>
     <p v-else>确认后才上传原件并新建零库存元件。若已建档，请从该元件的「关联数据手册」进入。</p>
+    <details>
+      <summary>扫描识别 · {{ scan.mode === 'auto' ? '自动' : scan.mode === 'force' ? '强制 OCR' : '仅文字层' }}</summary>
+      <fieldset :disabled="parsing || saving">
+        <label>识别模式
+          <select v-model="scan.mode">
+            <option value="auto">自动识别文字稀少的页面</option>
+            <option value="force">全部选定页使用 OCR</option>
+            <option value="off">仅文字层</option>
+          </select>
+        </label>
+        <label v-if="scan.mode !== 'off'">手册语言
+          <select v-model="scan.language">
+            <option value="eng+chi_sim">英文 + 简体中文</option>
+            <option value="eng">英文</option>
+            <option value="chi_sim">简体中文</option>
+          </select>
+        </label>
+        <div class="pages">
+          <label>起始页<input v-model.number="scan.from" type="number" min="1" placeholder="1"></label>
+          <label>结束页<input v-model.number="scan.to" type="number" min="1" placeholder="末页"></label>
+        </div>
+        <small>中文手册请先切换语言。每次最多 OCR 20 页，建议先选引脚表和电气特性页。范围只影响识别，确认时保存完整 PDF。</small>
+        <button v-if="file" type="button" @click="retry">
+          重新识别
+        </button>
+      </fieldset>
+    </details>
     <label>选择 PDF · 最大 10 MB
-      <input type="file" accept="application/pdf,.pdf" :disabled="parsing || saving" @change="select">
+      <input type="file" accept="application/pdf,.pdf" :disabled="parsing || saving"
+        @change="event => select((event.target as HTMLInputElement).files?.[0])">
     </label>
     <p role="status">{{ status }}</p>
+    <p v-if="scanNote" class="warn">{{ scanNote }}</p>
     <button v-if="sheet && !preview" @click="preview = true">对照 PDF 原件</button>
     <Reader v-if="preview" :url="url" :name="title" @close="preview = false" />
     <details v-if="sheet && source.length" @toggle="event => {
@@ -148,16 +192,26 @@ async function save() {
           <label>值或范围<input v-model="p.value" required maxlength="240"></label>
           <label>单位<input v-model="p.unit" maxlength="32"></label>
           <button type="button" @click="sheet.parameters.splice(i, 1)">移除</button>
+          <small v-if="p.page && ocrPages.includes(p.page)" class="warn">
+            OCR · 复核正负号、单位{{ /\d\s+[+±−-]?\d/.test(p.value) ? '及各列数值含义' : '' }}
+          </small>
           <small v-if="p.source">第 {{ p.page }} 页 · {{ p.source }}</small>
         </div>
         <button v-if="sheet.parameters.length < 40" type="button"
           @click="sheet.parameters.push({ name: '', value: '', unit: '', page: null, source: '' })">＋ 补充参数</button>
+        <p v-if="sheet.pins.some(p => p.description.startsWith('第 2 列脚号'))" class="warn">
+          手册可能有多列封装。脚号取自第一列，第二列仅供核对，请按实际封装修改。
+        </p>
+        <p v-if="repeated.length" class="warn">检测到重复脚号 {{ repeated.join('、') }}，请核对原图。</p>
         <strong>引脚定义 · {{ sheet.pins.length }} / 256</strong>
         <div v-for="(pin, i) in sheet.pins" :key="i" class="row pin">
           <label>脚号<input v-model="pin.number" required maxlength="32"></label>
           <label>引脚名<input v-model="pin.name" required maxlength="80"></label>
           <label>功能说明<input v-model="pin.description" maxlength="240"></label>
           <button type="button" @click="sheet.pins.splice(i, 1)">移除</button>
+          <small v-if="pin.page && ocrPages.includes(pin.page) && /[0O1Il]|^V/i.test(pin.name)" class="warn">
+            OCR · 复核相似字符及电源脚名称
+          </small>
           <small v-if="pin.source">第 {{ pin.page }} 页 · {{ pin.source }}</small>
         </div>
         <button v-if="sheet.pins.length < 256" type="button"
@@ -179,7 +233,9 @@ async function save() {
 .sheet { margin: 1rem 0; padding: 1rem; background: #f5f9fc; border-top: 3px solid #26726f; overflow-wrap: anywhere; }
 header, .check { display: flex; align-items: center; gap: .75rem; justify-content: space-between; }
 h3 { margin: 0; }
-details { margin-top: 1rem; }
+details { margin-block: 1rem; }
+.pages { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+select { min-width: 0; padding: .6rem; font: inherit; }
 summary { cursor: pointer; color: #214b78; }
 textarea { min-width: 0; font: inherit; margin-bottom: .5rem; }
 .check input { width: auto; }

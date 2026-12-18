@@ -41,4 +41,17 @@ assert.equal(sheet.parameters.at(-1).page, 2)
 assert.equal(mergeCandidates(sheet, lines, response), 0)
 globalThis.LanguageModel.availability = async () => 'downloadable'
 assert.match(await assist(sheet, lines, new AbortController().signal), /文本规则/)
-console.log('Datasheet extraction and simulated AI checks passed')
+
+const tables = extract([
+  'Table 3-1. Pin Functions', 'V DD 3 6 Power supply', 'DATA 2 5 Digital signal',
+  '3 Electrical characteristics', 'ADC resolution 12 12 bits', 'Input voltage 25 50 μ V',
+  'Conversion time 10 15 ms', 'Output current ±100 mA',
+].map(text => ({ page: 3, text })))
+assert.deepEqual(tables.pins.map(p => [p.number, p.name]), [['3', 'VDD'], ['2', 'DATA']])
+assert.match(tables.pins[0].description, /第 2 列脚号 6/)
+assert.deepEqual(tables.parameters.map(p => [p.value, p.unit]),
+  [['12 12', 'bits'], ['25 50', 'μV'], ['10 15', 'ms'], ['±100', 'mA']])
+assert.equal(extract([{ page: 3, text: 'Pin Functions' },
+  { page: 4, text: '5 Recommended Operating Conditions' }]).pins.length, 0)
+
+console.log('Datasheet extraction, pin tables and simulated AI checks passed')
