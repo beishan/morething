@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { csrfHeaders } from './auth'
+import VisionSettings from './VisionSettings.vue'
 import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
 import ComponentStock from './ComponentStock.vue'
@@ -152,6 +153,7 @@ async function save() {
           <button :disabled="busy" @click="edit()">添加元器件</button>
           <button :disabled="busy" @click="imported = ''; importing = 'new'">从 PDF 录入</button>
         </div>
+        <VisionSettings standalone v-if="!creating && !selected && !importing" :disabled="busy" />
         <p v-if="imported" role="status">{{ imported }}</p>
         <DatasheetImport v-if="importing === 'new'" @close="importing = null" @saved="afterImport" />
         <form class="profile" v-if="creating || selected" @submit.prevent="save">

@@ -16,6 +16,15 @@ const server = createServer(async (req, res) => {
   const anthropic = image.type === 'image'
   assert.equal(req.headers[anthropic ? 'x-api-key' : 'authorization'],
     (anthropic ? '' : 'Bearer ') + 'local-fixture-only')
+  if (prompt.text === 'Count the black squares. Reply with one digit only.') {
+    assert.equal(body.max_tokens, 128)
+    const png = Buffer.from(anthropic ? image.source.data : image.image_url.url.split(',')[1], 'base64')
+    assert.equal(png.readUInt32BE(16), 240)
+    assert.equal(png.readUInt32BE(20), 100)
+    if (body.model === 'local-error') return res.writeHead(401).end('private upstream details')
+    return res.end(JSON.stringify(anthropic ? { content: [{ type: 'text', text: '3' }] }
+      : { choices: [{ message: { content: '3' } }] }))
+  }
   assert.equal(anthropic ? image.source.data : image.image_url.url.split(',')[1], picture.toString('base64'))
   assert.ok(prompt.text.includes('3.3 V'))
   calls.push(body.model)
@@ -69,6 +78,13 @@ try {
     await use('vision', 400, 'PUT', { ...settings, model: 'unknown' })
     await use('vision', 400, 'PUT', { ...settings, destination: 'different' })
     await use('vision', 400, 'PUT', { ...settings, pageLimit: 11 })
+    const probe = { destination: defaults.destination, model: 'local-fixture' }
+    await use('vision/test', 400, 'POST', { ...probe, destination: 'different' })
+    await use('vision/test', 400, 'POST', { ...probe, model: 'unknown' })
+    await use('vision/test', 424, 'POST', { ...probe, model: 'local-error' })
+    const test = await use('vision/test', 200, 'POST', probe)
+    assert.ok(test.matched && test.elapsedMs >= 0)
+    assert.deepEqual(await use('vision'), defaults)
     const saved = await use('vision', 200, 'PUT', settings)
     const second = await login(port, 'catalogtest')
     assert.deepEqual(await second('vision'), saved)

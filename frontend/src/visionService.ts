@@ -48,3 +48,24 @@ export async function predict(settings: VisionSettings, input: VisionPage, ordin
     throw new Error('模型返回的表格格式或页码不正确')
   }
 }
+
+export async function testVision({ destination, model }: VisionSettings) {
+  const headers = new Headers(await csrfHeaders())
+  headers.set('Content-Type', 'application/json')
+  const response = await fetch('/api/v1/vision/test', {
+    method: 'POST', headers, body: JSON.stringify({ destination, model }),
+    signal: AbortSignal.timeout(110000),
+  })
+  if (!response.ok) {
+    const messages: Record<number, string> = {
+      400: '接口或模型已更改，请重新打开配置',
+      424: '服务商拒绝授权，请检查服务端密钥与模型权限',
+      429: '请求过多或有识别任务进行中，请稍后重试',
+      502: '连接失败或响应异常，请检查地址、协议及模型',
+    }
+    return { ok: false, message: messages[response.status] ?? '测试失败，请检查登录状态与服务配置' }
+  }
+  const { matched, elapsedMs } = await response.json()
+  const label = matched ? '连接成功，读图通过' : '已连接，图像答案不匹配，请核对模型能力'
+  return { ok: matched, message: label + ' · ' + elapsedMs + ' ms' }
+}

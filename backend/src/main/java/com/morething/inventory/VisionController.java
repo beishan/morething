@@ -68,6 +68,21 @@ class VisionController {
         return load(owner);
     }
 
+    @PostMapping("/test")
+    ProbeResult test(Principal principal, @RequestBody Probe input) {
+        long owner = owner(principal);
+        if (input.model() == null || !client.models().contains(input.model())
+                || !client.destination().equals(input.destination())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        long start = System.nanoTime();
+        boolean matched = client.test(owner, input.model());
+        return new ProbeResult(matched, (System.nanoTime() - start) / 1_000_000);
+    }
+
+    record Probe(String destination, String model) {}
+    record ProbeResult(boolean matched, long elapsedMs) {}
+
     @PostMapping("/page")
     Prediction recognize(Principal principal, @RequestPart("input") Page input,
                          @RequestPart("image") MultipartFile image) {

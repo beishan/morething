@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { applyRows, candidates, limits, recognizeImage } from '../src/vision.ts'
 import { extract } from '../src/datasheet.ts'
+import { assess, conflicts } from '../src/visionReview.ts'
 import { choosePages } from '../src/visionPages.ts'
 
 const headings = ['Pin functions ... 3', '电气特性', 'Pin functions', 'Recommended operating conditions',
@@ -44,6 +45,21 @@ assert.equal(applied.pins.length, 2)
 assert.equal(applied.parameters.length, 1)
 assert.equal(draft.pins.length, 1)
 assert.throws(() => applyRows(applied, result))
+const empty = { pins: [], parameters: [] }
+const spec = { ...nominal, variant: 'X', conditions: 'TA=25°C' }
+const peer = { ...spec, page: 6, nom: '5' }
+const candidate = { item: spec, warnings: [], selected: false }
+assert.equal(assess([candidate], empty)[0].confidence, '高')
+assert.equal(assess([{ ...candidate, warnings: ['单位需核对'] }], empty)[0].confidence, '中')
+assert.equal(assess(result, empty)[0].confidence, '低')
+assert.equal(assess([candidate], empty, [{ ...candidate, item: peer }])[0].confidence, '低')
+assert.match(assess([candidate], { ...empty, parameters: [peer] })[0].issues[0], /第 6 页.*标称 5 V/)
+assert.deepEqual(conflicts(spec, [{ ...peer, conditions: 'TA=70°C' }, { ...peer, variant: 'Y' },
+  { ...spec, nom: '3.30' }]), [])
+assert.equal(conflicts(spec, [{ ...spec, unit: 'mV' }]).length, 1)
+assert.equal(conflicts(result[3].item, []).length, 1)
+assert.equal(conflicts(result[0].item, [{ ...result[0].item, name: 'A1' }]).length, 1)
+assert.equal(conflicts(result[0].item, [{ ...result[0].item, name: 'A1', packageType: 'DGS' }]).length, 0)
 let closed = false
 const signal = new AbortController().signal
 globalThis.LanguageModel = {

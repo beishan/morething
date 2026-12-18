@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import type { ScanOptions } from './readDatasheet'
 import type { Sheet } from './datasheet'
+import { assess } from './visionReview'
 import { applyRows, candidates, recognizeImage, visionPrompt, type Candidate, type VisionPage } from './vision'
 
 const props = defineProps<{
+  peers?: Candidate[]
   initial?: { data: VisionPage; rows: Candidate[] }
   file: File; sheet: Sheet; language: ScanOptions['language']; first: number; disabled: boolean
 }>()
@@ -18,6 +20,15 @@ const answer = ref('')
 const message = ref('')
 const error = ref('')
 const selected = computed(() => rows.value.filter(row => row.selected).length)
+const filter = ref('all')
+const zoom = ref(100)
+const reviewed = computed(() => assess(rows.value, props.sheet, props.peers))
+const visible = computed(() => reviewed.value.filter(r => {
+  if (filter.value === 'conflict') return r.issues.length
+  if (filter.value === 'low') return r.confidence === '低'
+  if (filter.value === 'selected') return rows.value[r.index].selected
+  return true
+}))
 const controller = new AbortController()
 if (props.initial) {
   page.value = props.initial.data
@@ -36,6 +47,8 @@ async function read() {
   busy.value = true
   error.value = ''
   answer.value = ''
+  filter.value = 'all'
+  zoom.value = 100
   rows.value = []
   page.value = undefined
   URL.revokeObjectURL(url.value)
@@ -69,6 +82,7 @@ function parse() {
   if (!page.value) return
   try {
     rows.value = candidates(answer.value, page.value)
+    filter.value = 'all'
     message.value = '已读取结果，请逐行核对。'
     answer.value = ''
     error.value = ''
@@ -83,6 +97,7 @@ function accept() {
     emit('update', result)
     message.value = '已采用 ' + selected.value + ' 行，请在下方草稿复查后确认入库。'
     rows.value = rows.value.filter(row => !row.selected)
+    filter.value = 'all'
     error.value = ''
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : '无法加入草稿'
@@ -91,7 +106,7 @@ function accept() {
 </script>
 
 <template>
-  <details class="vision" :open="!!initial && rows.length > 0">
+  <details class="vision" :open="!!initial">
     <summary v-if="initial">第 {{ first }} 页 · {{ rows.length }} 条待核对</summary>
     <summary v-else>AI 读原图 · 核对封装与电气参数</summary>
     <p v-if="!initial">一次读取一页。图像保留表头与网格线，OCR 独立识别文字。原件只在本机处理。</p>
@@ -102,10 +117,6 @@ function accept() {
     <p v-if="message" role="status">{{ message }}</p>
     <template v-if="page">
       <p v-if="!page.lines.length" class="caution">本页没有可用的 OCR 文字，所有候选均需对照原图。</p>
-      <a :href="url" target="_blank" rel="noopener">
-        <img :src="url" :alt="'第 ' + page.page + ' 页原图，点击放大'">
-        放大第 {{ page.page }} 页
-      </a>
       <details v-if="!initial" :open="!busy && !rows.length">
         <summary>交给 Codex 读图</summary>
         <p>确认允许分享后，下载原图并连同指令发给 Codex。指令含本页 OCR 文字。</p>
@@ -115,27 +126,56 @@ function accept() {
         <label>图像识别结果<textarea v-model="answer" rows="4" maxlength="200000" :disabled="busy || disabled" /></label>
         <button :disabled="busy || disabled || !answer.trim()" @click="parse">与 OCR 交叉核对</button>
       </details>
-      <template v-if="rows.length">
-        <h4>第 {{ page.page }} 页 · {{ rows.length }} 行候选</h4>
-        <p>请先对照表头。勾选采用后，同一 OCR 行的原始提取会被替换。未匹配的行会追加，请检查重复项。</p>
-        <label v-for="({ item, warnings }, i) in rows" :key="i" class="candidate">
-          <input v-model="rows[i].selected" type="checkbox" :disabled="disabled">
-          <span>
-            <template v-if="'number' in item">
-              <strong>{{ item.packageType || '未标明封装' }} · {{ item.number }} · {{ item.name }}</strong>
-              <span>{{ item.description }}</span>
-            </template>
-            <template v-else>
-              <strong>{{ item.variant }} {{ item.name }} · {{ item.unit }}</strong>
-              <span class="limits">最小 {{ item.min || '—' }}　标称 {{ item.nom || '—' }}　典型 {{ item.typ || '—' }}　最大 {{ item.max || '—' }}</span>
-              <span>条件 {{ item.conditions || '未注明' }}</span>
-            </template>
-            <small>OCR　{{ item.source || '未匹配' }}</small>
-            <small :class="{ caution: warnings.length }">{{ warnings.join(' · ') || '文字可对应，列位仍需复核' }}</small>
-          </span>
-        </label>
-        <button :disabled="disabled || !selected" @click="accept">将选中 {{ selected }} 行加入草稿</button>
-      </template>
+      <div class="compare" :key="page.page">
+        <div class="original">
+          <div class="bar">
+            <strong>原图 · 第 {{ page.page }} 页</strong>
+            <button aria-label="缩小" :disabled="zoom <= 75" @click="zoom -= 25">−</button>
+            <button aria-label="重置缩放" @click="zoom = 100">{{ zoom }}%</button>
+            <button aria-label="放大" :disabled="zoom >= 300" @click="zoom += 25">＋</button>
+            <a :href="url" target="_blank" rel="noopener">新窗口</a>
+          </div>
+          <div class="viewport" tabindex="0" aria-label="原图滚动区域">
+            <img :src="url" :alt="'第 ' + page.page + ' 页原图'" :style="{ width: zoom + '%' }">
+          </div>
+        </div>
+        <div class="review">
+          <div class="bar">
+            <strong>识别结果 · {{ rows.length }} 行</strong>
+            <select v-model="filter" aria-label="筛选审核行">
+              <option value="all">全部</option>
+              <option value="conflict">冲突 {{ reviewed.filter(r => r.issues.length).length }}</option>
+              <option value="low">低可信度 {{ reviewed.filter(r => r.confidence === '低').length }}</option>
+              <option value="selected">已选 {{ selected }}</option>
+            </select>
+          </div>
+          <small>可信度按 OCR 文字匹配及冲突判断，仍需核对表头和列位。</small>
+          <div class="list" tabindex="0" aria-label="候选行">
+            <p v-if="!visible.length">{{ rows.length ? '当前筛选没有匹配行' : '暂无待核对行' }}</p>
+            <label v-for="{ item, warnings, index, issues, confidence } in visible" :key="index" class="candidate"
+              :class="{ chosen: rows[index].selected }">
+              <input v-model="rows[index].selected" type="checkbox" :disabled="disabled">
+              <span>
+                <small class="grade" :data-level="confidence">可信度 {{ confidence }}</small>
+                <small v-if="issues.length" class="issue">冲突 · {{ issues.join(' · ') }}</small>
+                <template v-if="'number' in item">
+                  <strong>{{ item.packageType || '未标明封装' }} · {{ item.number }} · {{ item.name }}</strong>
+                  <span>{{ item.description }}</span>
+                </template>
+                <template v-else>
+                  <strong>{{ item.variant }} {{ item.name }} · {{ item.unit }}</strong>
+                  <span class="limits">最小 {{ item.min || '—' }}　标称 {{ item.nom || '—' }}　典型 {{ item.typ || '—' }}　最大 {{ item.max || '—' }}</span>
+                  <span>条件 {{ item.conditions || '未注明' }}</span>
+                </template>
+                <small>OCR　{{ item.source || '未匹配' }}</small>
+                <small :class="{ caution: warnings.length }">{{ warnings.join(' · ') || '文字可对应，列位仍需复核' }}</small>
+              </span>
+            </label>
+          </div>
+          <button v-if="rows.length" :disabled="disabled || !selected" @click="accept">将选中 {{ selected }} 行加入草稿</button>
+          <small v-if="selected > visible.filter(r => rows[r.index].selected).length">包含筛选隐藏的已选行</small>
+        </div>
+      </div>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
   </details>
@@ -146,7 +186,30 @@ function accept() {
 summary { color: #205857; font-weight: 600; cursor: pointer; }
 form { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
 form label { width: 7rem; }
-img { display: block; width: 100%; max-height: 18rem; object-fit: contain; background: #edf3f8; }
+.vision { container-type: inline-size; }
+.compare { display: grid; gap: 1rem; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.original, .review { min-width: 0; display: flex; flex-direction: column; gap: .55rem; height: 72vh; }
+.bar { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; min-height: 2.3rem; color: #164f53; }
+.bar strong { margin-right: auto; }
+.bar button, select { padding: .35rem .55rem; color: #154f57; background: #e1f1ef; font: inherit; border: 0; }
+.bar a { font-size: .88rem; color: #214b78; }
+.viewport, .list { overflow: auto; flex: 1; overscroll-behavior: contain; min-height: 0; }
+.viewport { background: #e6edf2; border: 1px solid #cedde6; }
+img { display: block; margin: auto; max-width: none; }
+.list .candidate { padding: .7rem .45rem; margin: 0; cursor: pointer; }
+.candidate:hover { background: #f4f8fb; }
+.candidate.chosen { background: #e5f4f0; box-shadow: inset 3px 0 #26726f; }
+.grade { display: inline-block; padding: .05rem .45rem; color: #175749; background: #d9f2ea; border-radius: .25rem; }
+.grade[data-level="中"] { background: #fff2d3; color: #795000; }
+.grade[data-level="低"], .issue { background: #fce8e2; color: #8c2d17; }
+.candidate strong { display: block; margin-block: .25rem; }
+@container (max-width: 48rem) {
+  .compare { grid-template-columns: minmax(0, 1fr); }
+  .original { height: 36vh; }
+  .review { height: 52vh; }
+  .bar { font-size: .85rem; }
+  .viewport, .list { overscroll-behavior: auto; }
+}
 details details, label { margin-block: .75rem; }
 .candidate { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; padding-top: .75rem; border-top: 1px solid #d1e1e7; }
 .candidate input { width: auto; }

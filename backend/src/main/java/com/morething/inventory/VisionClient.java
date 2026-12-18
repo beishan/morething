@@ -8,6 +8,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -85,11 +88,36 @@ class VisionClient {
     }
 
     String recognize(long owner, String model, int page, List<String> lines, MultipartFile file) {
+        return request(owner, model, page, lines, file);
+    }
+
+    boolean test(long owner, String model) {
+        return "3".equals(request(owner, model, 0, List.of(), null).strip());
+    }
+
+    // Page zero is reserved for a server-generated probe. No account data enters the prompt.
+    private static String probeImage() throws IOException {
+        var image = new BufferedImage(240, 100, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try {
+            graphics.setColor(java.awt.Color.WHITE);
+            graphics.fillRect(0, 0, 240, 100);
+            graphics.setColor(java.awt.Color.BLACK);
+            for (int i = 0; i < 3; i++) graphics.fillRect(25 + i * 70, 25, 50, 50);
+        } finally {
+            graphics.dispose();
+        }
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", bytes);
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    private String request(long owner, String model, int page, List<String> lines, MultipartFile file) {
         if (!active.add(owner)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         try {
             if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
             try {
-                return predict(model, page, lines, png(file));
+                return predict(model, page, lines, page == 0 ? probeImage() : png(file));
             } finally {
                 slots.release();
             }
@@ -120,12 +148,14 @@ class VisionClient {
     private String predict(String model, int page, List<String> lines, String image) throws IOException, InterruptedException {
         var indexed = new ArrayList<List<Object>>();
         for (int i = 0; i < lines.size(); i++) indexed.add(List.of(i, lines.get(i)));
-        var text = Map.of("type", "text", "text", PROMPT.formatted(page) + mapper.writeValueAsString(indexed));
+        String prompt = page == 0 ? "Count the black squares. Reply with one digit only."
+                : PROMPT.formatted(page) + mapper.writeValueAsString(indexed);
+        var text = Map.of("type", "text", "text", prompt);
         boolean messages = protocol.equals("anthropic");
         var picture = messages
                 ? Map.of("type", "image", "source", Map.of("type", "base64", "media_type", "image/png", "data", image))
                 : Map.of("type", "image_url", "image_url", Map.of("url", "data:image/png;base64," + image));
-        var body = Map.of("model", model, "max_tokens", 8192, "stream", false,
+        var body = Map.of("model", model, "max_tokens", page == 0 ? 128 : 8192, "stream", false,
                 "messages", List.of(Map.of("role", "user", "content", List.of(picture, text))));
         var builder = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(100))
                 .header("Content-Type", "application/json")
@@ -134,6 +164,12 @@ class VisionClient {
         if (!token.isEmpty()) builder.header(messages ? "x-api-key" : "Authorization", messages ? token : "Bearer " + token);
         var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
         try (var stream = response.body()) {
+            if (page == 0 && (response.statusCode() == 401 || response.statusCode() == 403)) {
+                throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY);
+            }
+            if (page == 0 && response.statusCode() == 429) {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+            }
             if (response.statusCode() != 200) throw new IOException();
             // ofInputStream completes on headers. Bound slow response bodies separately.
             var deadline = CompletableFuture.runAsync(() -> {

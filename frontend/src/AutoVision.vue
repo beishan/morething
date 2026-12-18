@@ -53,8 +53,9 @@ onMounted(run)
     <p v-for="error in errors" :key="error" role="alert">{{ error }}</p>
     <p v-if="errors.length">已保留本机草稿。检查配置后可重新识别，或用下方单页工具复核。</p>
     <VisionReview v-for="result in results" :key="result.data.page" :file="file"
-      :sheet="sheet" :first="result.data.page" :language="plan.language" :initial="result" :disabled="disabled"
-      @update="value => emit('update', value)" />
+      :sheet="sheet" :first="result.data.page" :language="plan.language" :initial="result"
+      :peers="results.filter(r => r !== result).flatMap(r => r.rows)" :disabled="disabled"
+      @update="value => { result.rows = result.rows.filter(row => !row.selected); emit('update', value) }" />
   </div>
 </template>
 

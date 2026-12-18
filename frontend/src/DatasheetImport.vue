@@ -5,6 +5,7 @@ import VisionOptions from './VisionSettings.vue'
 import type { VisionPlan, VisionSettings } from './visionService'
 import { choosePages } from './visionPages'
 import VisionReview from './VisionReview.vue'
+import { conflicts } from './visionReview'
 import { limits } from './vision'
 import { csrfHeaders } from './auth'
 import { requestKey } from './inventory'
@@ -17,6 +18,7 @@ const emit = defineEmits<{ close: []; saved: [id: string] }>()
 const sheet = ref<Sheet>()
 const settings = ref<VisionSettings | null>()
 const plan = ref<VisionPlan>()
+const draftIssues = computed(() => sheet.value?.parameters.map(p => conflicts(p, sheet.value!.parameters)) ?? [])
 const autoBusy = ref(false)
 
 function updateDraft(result: Pick<Sheet, 'pins' | 'parameters'>) {
@@ -222,6 +224,7 @@ async function save() {
         </label>
         <strong>电气参数 · {{ sheet.parameters.length }} / 40</strong>
         <div v-for="(p, i) in sheet.parameters" :key="i" class="row">
+          <small v-if="draftIssues[i]?.length" class="warn">参数冲突 · {{ draftIssues[i].join(' · ') }}</small>
           <label>参数名<input v-model="p.name" required maxlength="80"></label>
           <label v-if="p.min === undefined">值或范围<input v-model="p.value" required maxlength="240"></label>
           <label>单位<input v-model="p.unit" maxlength="32"></label>
@@ -267,6 +270,9 @@ async function save() {
       <p v-if="target && (target.model !== sheet.model || target.packageType !== sheet.packageType)" class="warn">
         型号或封装与已有档案不一致，请核对适用版本。
       </p>
+      <p v-if="draftIssues.some(row => row.length)" class="warn" role="status">
+        草稿有 {{ draftIssues.filter(row => row.length).length }} 行参数存在冲突。请核对单位、列位和测试条件。
+      </p>
       <label class="check"><input v-model="checked" type="checkbox" required :disabled="saving">
         我已核对型号、封装、参数条件和引脚，确认保存这些内容及原件
       </label>
@@ -277,6 +283,7 @@ async function save() {
 </template>
 
 <style scoped>
+:global(main:has(.sheet .vision[open] .compare)) { max-width: 85rem; }
 .sheet { margin: 1rem 0; padding: 1rem; background: #f5f9fc; border-top: 3px solid #26726f; overflow-wrap: anywhere; }
 header, .check { display: flex; align-items: center; gap: .75rem; justify-content: space-between; }
 h3 { margin: 0; }
