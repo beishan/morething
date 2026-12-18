@@ -21,7 +21,10 @@ class ComponentAccessController {
     private final ComponentCatalog catalog;
     private final SecureRandom random = new SecureRandom();
 
-    ComponentAccessController(JdbcTemplate jdbc, ComponentCatalog catalog) {
+    private final ComponentFinder finder;
+
+    ComponentAccessController(JdbcTemplate jdbc, ComponentCatalog catalog, ComponentFinder finder) {
+        this.finder = finder;
         this.jdbc = jdbc;
         this.catalog = catalog;
     }
@@ -57,6 +60,19 @@ class ComponentAccessController {
             @RequestParam(defaultValue = "false") boolean lowStock) {
         return ComponentCatalog.page(catalog.search(owner(authorization), keyword, before, lowStock),
                 InventoryController.Component::id);
+    }
+
+    @GetMapping("/codex/components/filter")
+    ComponentFinder.Results filter(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam(defaultValue = "") String keyword,
+            @RequestParam(name = "package", defaultValue = "") String packageType,
+            @RequestParam(defaultValue = "0") int minStock,
+            @RequestParam(name = "param", required = false) java.util.List<String> parameters,
+            @RequestParam(required = false) Long source,
+            @RequestParam(defaultValue = "9223372036854775807") long before) {
+        return finder.find(owner(authorization), keyword, packageType, minStock,
+                parameters == null ? java.util.List.of() : parameters, source, before);
     }
 
     @GetMapping("/codex/components/{id}")

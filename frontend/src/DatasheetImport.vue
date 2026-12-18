@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, provide, ref, shallowRef } from 'vue'
 import ArchiveMerge from './ArchiveMerge.vue'
-import type { Decision } from './merge'
+import { compareSpecs, type Decision, type Rules } from './merge'
 import AutoVision from './AutoVision.vue'
 import VisionOptions from './VisionSettings.vue'
 import type { VisionPlan, VisionSettings } from './visionService'
@@ -20,7 +20,10 @@ const emit = defineEmits<{ close: []; saved: [id: string] }>()
 const sheet = ref<Sheet>()
 const settings = ref<VisionSettings | null>()
 const plan = ref<VisionPlan>()
-const draftIssues = computed(() => sheet.value?.parameters.map(p => conflicts(p, sheet.value!.parameters)) ?? [])
+const rules = shallowRef<Rules>()
+const compareElectrical = computed(() => rules.value ? compareSpecs(rules.value) : undefined)
+provide('compareElectrical', compareElectrical)
+const draftIssues = computed(() => sheet.value?.parameters.map(p => conflicts(p, sheet.value!.parameters, compareElectrical.value)) ?? [])
 const decision = ref<Decision | null>(null)
 const matchNotice = ref('')
 const comparison = ref<InstanceType<typeof ArchiveMerge>>()
@@ -285,7 +288,7 @@ async function save() {
         草稿有 {{ draftIssues.filter(row => row.length).length }} 行参数存在冲突。请核对单位、列位和测试条件。
       </p>
       <ArchiveMerge ref="comparison" :sheet="sheet" :target-id="target?.id" :disabled="saving"
-        @notice="value => matchNotice = value" @decision="value => { decision = value; checked = false }" />
+        @rules="value => rules = value" @notice="value => matchNotice = value" @decision="value => { decision = value; checked = false }" />
       <label class="check"><input v-model="checked" type="checkbox" required :disabled="saving || !decision || autoBusy">
         我已核对型号、封装、参数条件和引脚，确认保存这些内容及原件
       </label>

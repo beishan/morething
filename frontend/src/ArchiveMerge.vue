@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import type { Sheet } from './datasheet'
 import { limits } from './vision'
-import { compare, modelKey, validateSelection, type Match, type Baseline, type Decision } from './merge'
+import { compare, modelKey, validateSelection, type Match, type Baseline, type Decision, type Rules } from './merge'
 
 const props = defineProps<{ sheet: Sheet; targetId?: string; disabled: boolean }>()
-const emit = defineEmits<{ decision: [value: Decision | null]; notice: [value: string] }>()
+const emit = defineEmits<{ decision: [value: Decision | null]; notice: [value: string]; rules: [value: Rules] }>()
 const matches = ref<Match[]>([])
 const selected = ref('')
 const before = ref<string | null>(null)
@@ -79,7 +79,10 @@ watch(selected, async (id, _, cleanup) => {
   cleanup(() => controller.abort())
   try {
     const result = await get(id + '/baseline', controller.signal)
-    if (!controller.signal.aborted) base.value = result
+    if (!controller.signal.aborted) {
+      base.value = result
+      emit('rules', result.rules)
+    }
   } catch {
     if (!controller.signal.aborted) failed.value = true
   }
@@ -89,7 +92,7 @@ const compatible = computed(() => base.value && modelKey(model.value) === modelK
   && modelKey(props.sheet.packageType) === modelKey(base.value.sheet.packageType))
 const changes = computed(() => base.value ? compare(base.value.sheet, {
   ...props.sheet, parameters: props.sheet.parameters.map(p => p.min === undefined ? p : { ...p, value: limits(p) }),
-}) : [])
+}, base.value.rules) : [])
 watch(() => JSON.stringify(changes.value), () => { picks.value = [] })
 const chosen = computed(() => changes.value.filter((_, i) => picks.value.includes(i)))
 const invalid = computed(() => base.value ? validateSelection(base.value.sheet, chosen.value) : '')
@@ -143,6 +146,9 @@ defineExpose({ refresh: () => retry.value++, show: () => panel.value?.scrollInto
         </select></label>
         <small>共 {{ changes.length }} 行 · 变更 {{ changes.filter(c => c.status === '变更').length }} · 新增 {{ changes.filter(c => c.status === '新增').length }}</small>
       </div>
+      <small v-if="changes.some(c => c.reason && c.status === '相同')">
+        有 {{ changes.filter(c => c.reason && c.status === '相同').length }} 行经同义词或换算比对后相同，切换到「相同」可查看。
+      </small>
       <div class="grid heading"><span>项目</span><span>已有档案</span><span>手册草稿</span></div>
       <div class="diffs" tabindex="0" aria-label="档案差异">
         <label v-for="c in visible" :key="c.i" class="grid" :class="{ picked: mode === 'merge' && picks.includes(c.i) }">
@@ -153,6 +159,7 @@ defineExpose({ refresh: () => retry.value++, show: () => panel.value?.scrollInto
               :disabled="mode !== 'merge' || !compatible">
             {{ c.incoming || '—' }} <small v-if="c.page">第 {{ c.page }} 页</small>
           </span>
+          <small v-if="c.reason" class="reason">{{ c.reason }}</small>
         </label>
         <small v-if="!visible.length">没有符合当前筛选的行</small>
       </div>
@@ -172,6 +179,7 @@ input { width: auto; accent-color: #166b64; }
 select { padding: .55rem; min-width: 0; max-width: 100%; font: inherit; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); align-items: start; gap: .7rem;
   padding: .65rem; font-size: .92rem; line-height: 1.55; border-bottom: 1px solid #d9e4eb; }
+.reason { grid-column: 1 / -1; color: #175953; }
 .heading { background: #edf3f8; color: #365576; }
 .diffs { max-height: 25rem; overflow: auto; }
 .picked { background: #e1f5ee; }

@@ -30,7 +30,7 @@ class DatasheetArchive {
     }
 
     record Match(String id, String model, String name, String packageType, String manufacturer, int quantity) {}
-    record State(Match component, Sheet sheet, UUID revision) {}
+    record State(Match component, Sheet sheet, UUID revision, Electrical.Rules rules) {}
     record Selection(UUID revision, List<Integer> parameters, List<Integer> pins) {}
     record Version(String resourceId, String title, OffsetDateTime createdAt, Sheet previous, Sheet current) {}
 
@@ -80,17 +80,63 @@ class DatasheetArchive {
                 read(r.getString(4)), read(r.getString(5))), owner, id, before);
     }
 
-    private record Source(long id, Sheet sheet) {}
+    record Effective(Component component, long resource, Sheet sheet) {}
+
+    // Fetch one current version per component, including pre-versioning imports, in a single query.
+    private static final String EFFECTIVE = """
+            SELECT c.*, v.resource_id AS revision_id, v.current_sheet, legacy.id AS legacy_id, legacy.datasheet
+            FROM component c
+            LEFT JOIN LATERAL (
+                SELECT resource_id, current_sheet FROM component_revision
+                WHERE owner_id = c.owner_id AND component_id = c.id ORDER BY resource_id DESC LIMIT 1
+            ) v ON true
+            LEFT JOIN LATERAL (
+                SELECT r.id, r.datasheet FROM component_resource cr JOIN technical_resource r
+                  ON cr.owner_id = r.owner_id AND cr.resource_id = r.id
+                WHERE v.resource_id IS NULL AND cr.owner_id = c.owner_id AND cr.component_id = c.id
+                  AND r.datasheet IS NOT NULL AND NOT r.reference_only
+                  AND NOT EXISTS (SELECT 1 FROM component_revision a WHERE a.owner_id = r.owner_id AND a.resource_id = r.id)
+                  AND upper(regexp_replace(r.datasheet->>'model', '[[:space:]]', '', 'g'))
+                    = upper(regexp_replace(c.model, '[[:space:]]', '', 'g'))
+                  AND upper(regexp_replace(r.datasheet->>'packageType', '[[:space:]]', '', 'g'))
+                    = upper(regexp_replace(c.package_type, '[[:space:]]', '', 'g'))
+                ORDER BY r.id DESC LIMIT 1
+            ) legacy ON true
+            WHERE c.owner_id = ?
+            """;
+
+    List<Effective> scan(long owner, long before, String pkg, int minStock, String keyword) {
+        return jdbc.query(EFFECTIVE + """
+                AND c.id < ? AND c.quantity >= ?
+                AND (? = '' OR upper(regexp_replace(c.package_type, '[[:space:]]', '', 'g')) = ?)
+                AND strpos(lower(concat_ws(' ', c.name, c.model, c.manufacturer, c.category)), lower(?)) > 0
+                ORDER BY c.id DESC LIMIT 51
+                """, this::effective, owner, before, minStock, pkg, pkg, keyword);
+    }
+
+    Effective lookup(long owner, long id) {
+        return jdbc.query(EFFECTIVE + " AND c.id = ?", this::effective, owner, id).stream()
+                .findFirst().orElseThrow(InventoryController::missing);
+    }
 
     State state(long owner, long id) {
-        var c = jdbc.query("SELECT * FROM component WHERE owner_id = ? AND id = ?",
-                COMPONENT_ROW, owner, id).stream().findFirst().orElseThrow(InventoryController::missing);
-        var source = jdbc.query("""
-                SELECT resource_id, current_sheet FROM component_revision
-                WHERE owner_id = ? AND component_id = ? ORDER BY resource_id DESC LIMIT 1
-                """, (r, i) -> new Source(r.getLong(1), read(r.getString(2))), owner, id)
-                .stream().findFirst().orElseGet(() -> legacy(owner, id, c));
-        var prior = source.sheet();
+        var row = lookup(owner, id);
+        var c = row.component();
+        var component = new Match(c.id(), c.model(), c.name(), c.packageType(), c.manufacturer(), c.quantity());
+        String fingerprint = "v9/" + owner + "/" + id + "/" + row.resource() + "/" + json(row.sheet());
+        return new State(component, row.sheet(), UUID.nameUUIDFromBytes(fingerprint.getBytes(StandardCharsets.UTF_8)),
+                Electrical.RULES);
+    }
+
+    private Effective effective(java.sql.ResultSet r, int index) throws java.sql.SQLException {
+        var c = COMPONENT_ROW.mapRow(r, index);
+        long resource = r.getLong("revision_id");
+        Sheet prior;
+        if (resource != 0) prior = read(r.getString("current_sheet"));
+        else {
+            resource = r.getLong("legacy_id");
+            prior = resource == 0 ? null : sourced(read(r.getString("datasheet")), Long.toString(resource));
+        }
         boolean compatible = prior != null && modelKey(prior.model()).equals(modelKey(c.model()))
                 && modelKey(prior.packageType()).equals(modelKey(c.packageType()));
         // Manual profile edits win. Carry conditions and provenance only for unchanged summary rows.
@@ -103,23 +149,8 @@ class DatasheetArchive {
                 pool.remove(match.get());
             } else parameters.add(new Spec(p.name(), p.value(), p.unit(), null, null, null, null, null, null, null, null));
         }
-        var sheet = new Sheet(c.model(), null, c.packageType(), null, parameters, compatible ? prior.pins() : List.of());
-        var component = new Match(c.id(), c.model(), c.name(), c.packageType(), c.manufacturer(), c.quantity());
-        String fingerprint = owner + "/" + id + "/" + source.id() + "/" + json(sheet);
-        return new State(component, sheet, UUID.nameUUIDFromBytes(fingerprint.getBytes(StandardCharsets.UTF_8)));
-    }
-
-    private Source legacy(long owner, long id, Component c) {
-        return jdbc.query("""
-                SELECT r.id, r.datasheet FROM component_resource cr JOIN technical_resource r
-                  ON cr.owner_id = r.owner_id AND cr.resource_id = r.id
-                WHERE cr.owner_id = ? AND cr.component_id = ? AND r.datasheet IS NOT NULL AND NOT r.reference_only
-                  AND NOT EXISTS (SELECT 1 FROM component_revision v WHERE v.owner_id = r.owner_id AND v.resource_id = r.id)
-                  AND upper(regexp_replace(r.datasheet->>'model', '[[:space:]]', '', 'g')) = ?
-                  AND upper(regexp_replace(r.datasheet->>'packageType', '[[:space:]]', '', 'g')) = ?
-                ORDER BY r.id DESC LIMIT 1
-                """, (r, i) -> new Source(r.getLong(1), sourced(read(r.getString(2)), r.getString(1))),
-                owner, id, modelKey(c.model()), modelKey(c.packageType())).stream().findFirst().orElse(new Source(0, null));
+        return new Effective(c, resource, new Sheet(c.model(), null, c.packageType(), null, parameters,
+                compatible ? prior.pins() : List.of()));
     }
 
     private static Sheet sourced(Sheet s, String id) {
@@ -135,10 +166,6 @@ class DatasheetArchive {
 
     private static String field(String value) {
         return value == null ? "" : value.strip().replaceAll("\\s+", " ");
-    }
-
-    private static List<String> specKey(Spec s) {
-        return List.of(field(s.name()), field(s.variant()), field(s.conditions()));
     }
 
     private static List<String> pinKey(Pin p, String fallback) {
@@ -176,7 +203,7 @@ class DatasheetArchive {
             if (!base.revision().equals(picks.revision())) throw stale();
             if (!modelKey(old.model()).equals(modelKey(sheet.model()))
                     || !modelKey(old.packageType()).equals(modelKey(sheet.packageType()))) throw bad();
-            var parameters = merge(old.parameters(), incoming.parameters(), picks.parameters(), DatasheetArchive::specKey, 40);
+            var parameters = merge(old.parameters(), incoming.parameters(), picks.parameters(), Electrical::key, 40);
             var pins = merge(old.pins(), incoming.pins(), picks.pins(), p -> pinKey(p, old.packageType()), 256);
             if (picks.parameters().isEmpty() && picks.pins().isEmpty()) throw bad();
             current = new Sheet(old.model(), null, old.packageType(), null, parameters, pins);

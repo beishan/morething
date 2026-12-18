@@ -30,6 +30,11 @@ async function change(issue: boolean) {
   <details>
     <summary>Codex 只读查询</summary>
     <p>持有令牌可读取本账户全部元件、库存位置和关联资料正文。有效期 30 天，每个账户仅保留一枚。</p>
+    <p>按参数、封装和库存查询</p>
+    <code>node scripts/components.mjs filter --param "输出电压=3.3V" --package SOT-23 --min-stock 1</code>
+    <p>以元件编号 42 为例，查找替代候选</p>
+    <code>node scripts/components.mjs alternatives 42 --min-stock 1</code>
+    <p>替代候选仅供初筛，仍需核对功能、电气条件及引脚定义。</p>
     <button :disabled="busy" @click="change(true)">生成或替换令牌</button>
     <button :disabled="busy" @click="change(false)">撤销令牌</button>
     <template v-if="token">

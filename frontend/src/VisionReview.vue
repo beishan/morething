@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, inject, type ComputedRef, onBeforeUnmount, ref, shallowRef } from 'vue'
 import type { ScanOptions } from './readDatasheet'
 import type { Sheet } from './datasheet'
-import { assess } from './visionReview'
+import { assess, type SpecComparison } from './visionReview'
 import { applyRows, candidates, recognizeImage, visionPrompt, type Candidate, type VisionPage } from './vision'
 
 const props = defineProps<{
@@ -22,7 +22,8 @@ const error = ref('')
 const selected = computed(() => rows.value.filter(row => row.selected).length)
 const filter = ref('all')
 const zoom = ref(100)
-const reviewed = computed(() => assess(rows.value, props.sheet, props.peers))
+const compareElectrical = inject<ComputedRef<SpecComparison | undefined>>('compareElectrical')
+const reviewed = computed(() => assess(rows.value, props.sheet, props.peers, compareElectrical?.value))
 const visible = computed(() => reviewed.value.filter(r => {
   if (filter.value === 'conflict') return r.issues.length
   if (filter.value === 'low') return r.confidence === '低'

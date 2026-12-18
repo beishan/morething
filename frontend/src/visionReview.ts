@@ -24,7 +24,9 @@ function different(a: Spec, b: Spec) {
   return values.length === 1 && /^[±+-]?[\d.]+$/.test(clean(raw.value)) && comparable(raw.value) !== values[0]
 }
 
-export function conflicts(item: Spec | Pin, others: (Spec | Pin)[]) {
+export type SpecComparison = (a: Spec, b: Spec) => 'equal' | 'different' | 'unknown' | 'separate'
+
+export function conflicts(item: Spec | Pin, others: (Spec | Pin)[], compare?: SpecComparison) {
   const issues = new Set<string>()
   if (!clean(item.name)) return []
   if (!('number' in item)) {
@@ -39,9 +41,13 @@ export function conflicts(item: Spec | Pin, others: (Spec | Pin)[]) {
           clean(item.packageType) === clean(other.packageType) && clean(item.name) !== clean(other.name)) {
         issues.add(origin + ' 同一脚号对应 ' + other.name)
       }
-    } else if (!('number' in other) && clean(item.name) === clean(other.name) &&
+    } else if (!('number' in other) &&
         clean(item.variant) === clean(other.variant) && clean(item.conditions) === clean(other.conditions)) {
-      if (clean(item.unit) && clean(other.unit) && clean(item.unit) !== clean(other.unit)) {
+      const result = compare?.(item, other)
+      if (result === 'separate' || result === 'equal' || (!compare && clean(item.name) !== clean(other.name))) continue
+      if (result === 'different') {
+        issues.add(origin + ' 同条件数值或列位不同 · ' + describe(other) + ' ' + other.unit)
+      } else if (clean(item.unit) && clean(other.unit) && clean(item.unit) !== clean(other.unit)) {
         issues.add(origin + ' 单位不同 ' + other.unit)
       } else if (different(item, other)) {
         issues.add(origin + ' 同条件数值不同 · ' + describe(other) + ' ' + other.unit)
@@ -51,12 +57,12 @@ export function conflicts(item: Spec | Pin, others: (Spec | Pin)[]) {
   return [...issues]
 }
 
-export function assess(rows: Candidate[], sheet: Pick<Sheet, 'pins' | 'parameters'>, peers: Candidate[] = []) {
+export function assess(rows: Candidate[], sheet: Pick<Sheet, 'pins' | 'parameters'>, peers: Candidate[] = [], compare?: SpecComparison) {
   const all = [...rows, ...peers].map(row => row.item)
   const specs = [...sheet.parameters, ...all.filter((item): item is Spec => !('number' in item))]
   const pins = [...sheet.pins, ...all.filter((item): item is Pin => 'number' in item)]
   return rows.map(({ item, warnings }, index) => {
-    const issues = conflicts(item, 'number' in item ? pins : specs)
+    const issues = conflicts(item, 'number' in item ? pins : specs, compare)
     const low = issues.length || warnings.some(w => /不符|无对应|数值次序|NOM/.test(w))
     const confidence = low ? '低' : warnings.length ? '中' : '高'
     return { item, warnings, index, issues, confidence }
