@@ -1,5 +1,5 @@
 export interface Line { page: number; text: string }
-interface Evidence { page: number | null; source: string }
+interface Evidence { sourceId?: string; page: number | null; source: string }
 export interface Spec extends Evidence {
   name: string; value: string; unit: string
   min?: string; nom?: string; typ?: string; max?: string; conditions?: string; variant?: string

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import VisionSettings from './VisionSettings.vue'
+import ArchiveHistory from './ArchiveHistory.vue'
 import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
 import ComponentStock from './ComponentStock.vue'
@@ -30,14 +31,15 @@ const imported = ref('')
 const resourceRevision = ref(0)
 
 function afterImport(id: string) {
-  const created = importing.value === 'new'
+  const fromNew = importing.value === 'new'
   importing.value = null
   imported.value = '手册已保存至元件 #' + id + '，可在「相关技术资料」中查看原件'
-  if (created) {
+  resourceRevision.value++
+  if (fromNew) {
     keyword.value = ''
     lowStock.value = false
     search()
-  } else resourceRevision.value++
+  } else void load()
 }
 
 const selected = ref<Item | null>(null)
@@ -109,6 +111,15 @@ async function save() {
     const headers = new Headers(await csrfHeaders())
     headers.set('Content-Type', 'application/json')
     const id = selected.value?.id
+    const model = form.value.model.trim()
+    if (model && model !== selected.value?.model.trim()) {
+      const check = await fetch('/api/v1/datasheets/matches?model=' + encodeURIComponent(model), { cache: 'no-store' })
+      if (!check.ok) throw new Error()
+      const { items: matches } = await check.json()
+      const other = matches.find((m: Item) => m.id !== id)
+      if (other && !window.confirm('已有同型号档案 #' + other.id + ' ' + other.name + ' ' + other.packageType +
+        '，是否继续单独保存？')) return
+    }
     const response = await fetch(id ? `${path}/${id}` : path, {
       method: id ? 'PUT' : 'POST', headers, body: JSON.stringify({ ...form.value, minimumQuantity: String(form.value.minimumQuantity ?? '') === ''
         ? null : Number(form.value.minimumQuantity) }),
@@ -200,6 +211,7 @@ async function save() {
             <button :disabled="busy" @click="edit(item)">编辑档案</button>
             <button :disabled="busy" @click="imported = ''; importing = item">关联数据手册</button>
           </div>
+          <ArchiveHistory :key="resourceRevision" :id="item.id" />
           <DatasheetImport v-if="importing === item" :target="item" @close="importing = null" @saved="afterImport" />
           <details @toggle="event => {
             if ((event.target as HTMLDetailsElement).open && !opened.includes(item.id)) opened.push(item.id)

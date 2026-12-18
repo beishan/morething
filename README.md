@@ -158,19 +158,26 @@ node scripts/components.mjs detail 42
 HTTP 请求使用 `Authorization: Bearer <令牌>`。仅以下两个 GET 接口接受此令牌。
 
 - `/api/v1/codex/components?keyword=AMS1117&lowStock=false` 返回 items 和 nextBefore。
-- `/api/v1/codex/components/42` 返回 component（含 quantity、minimumQuantity、storageLocation 和 parameters）与 resources（含 items、nextBefore，资料含正文和来源）。
+- `/api/v1/codex/components/42` 返回 component（含 quantity、minimumQuantity、storageLocation 和 parameters）、currentSheet（当前有效的参数与引脚）和 resources（含 items、nextBefore，资料含正文和来源）。
 
 每页最多 20 条，按编号倒序。nextBefore 非空时传给对应接口的 before 参数，或作为命令最后一个参数。无效令牌返回 401，元件不存在或不归属当前账户返回 404。
 
 ### 从 PDF 录入数据手册
 
-1. 在「元器件与库存」选「从 PDF 录入」新建档案，或在已有元件下选「关联数据手册」。后者只增加一份关联资料，保留原档案、参数与库存。
+1. 在「元器件与库存」选「从 PDF 录入」，或在已有元件下选「关联数据手册」指定对比对象。识别出型号后会向本应用查询当前账户的同型号档案。
 2. 选择不超过 10 MB 的 PDF。浏览器在本机读取文字层，单页不足 60 个字符时自动尝试 OCR。每次最多处理所选范围的前 100 页、5000 行，每行取前 500 字符，其中最多 OCR 20 页。取消或刷新会丢弃未保存的草稿。
 3. 默认自动提取采用文本规则。若浏览器的 LanguageModel 已就绪，还会使用本机 AI 补充前 80 条候选行中的遗漏，每行最多送入 150 字符。不会触发模型下载。也可自行展开「用 Codex 补充识别」，核实允许分享手册内容后复制指令和文字给 Codex，再将返回的 JSON 数组贴回。分享会把所选文字交给调用方。程序按行号检查返回字段是否出现在该行，无法保证含义正确。
 4. 打开「对照 PDF 原件」，按页检查型号、封装、电气参数和脚号，特别核对不同封装、典型值、绝对最大额定值和测试条件。多栏、图形和复杂表格可能漏识别或串行。每次仅录一个型号和封装，最多 40 条参数、256 条引脚，摘要限 3 万字符。可增删和修改，手工新增项无来源页。
-5. 勾选核对声明并点击「确认入库」后，才会上传 PDF。新元件库存为零。通过「相关技术资料」→「查看正文」或「资料附件」复查、阅读、下载。新版本可再次关联，保留旧版。
+5. 在「档案对比与入库方式」选择要保留的档案和更新项。勾选核对声明并点击最终确认按钮后才会提交完整 PDF。新元件库存为零。通过「相关技术资料」→「查看正文」或「资料附件」复查、阅读、下载。新版本可再次关联，保留旧版。
 
-Codex 仍用 `node scripts/components.mjs detail 42`。返回的 `resources.items[].datasheet` 为入库时的结构化快照，包含 model、modelPage、packageType、packagePage、parameters 和 pins。引脚包含 number、name、description、page。后续编辑资料正文不会改写该快照。原件仅通过登录会话读取。
+### 重复型号与合并更新
+
+- 导入时按型号匹配，忽略大小写和空格，保留连字符、后缀。手工新增或修改型号时也会检查重复。允许为不同封装或独立库存另建档案。同型号多条记录可按编号、厂商、封装和库存选择。型号和封装均一致才可合并。
+- 核对原图并将需要的 AI 候选加入草稿。在「档案对比与入库方式」选「合并选中项」，勾选新增或变更行。参数按名称、适用型号、测试条件对齐，引脚按封装和脚号对齐。旧值多条匹配时不自动覆盖，草稿同一键只能选一条。测试条件不同会另列一行，未做单位换算、别名推断或模糊匹配。更改差异后请重新选择。筛选不清除已选行。
+- 「确认合并更新」只替换选中项，缺失或未勾选的旧行保留。不合并两个库存账户、不修改库存流水、位置、最低库存等信息。若档案版本变化需重新核对。「仅关联手册」只存完整手册与快照，不更新当前值。
+- 「档案版本与合并记录」显示本版起 PDF 建档、合并前后参数和引脚，按资料编号、页码追溯。原有库存档案以当前参数为准，首次合并前尝试从同型号同封装的最近旧手册补充匹配的参数细节与引脚。旧 PDF 在「相关技术资料」查看。普通手工编辑和仅关联不生成合并版本。
+
+Codex 仍用 `node scripts/components.mjs detail 42`。优先读取 `currentSheet` 获取当前档案，行中的 `sourceId` 和 `page` 指向采用该值的手册及页码。返回的 `resources.items[].datasheet` 为入库时的结构化快照，包含 model、modelPage、packageType、packagePage、parameters 和 pins。引脚包含 number、name、description、page。后续编辑资料正文不会改写该快照。原件仅通过登录会话读取。
 
 ### AI 读原图与 OCR 交叉核对
 
@@ -185,7 +192,7 @@ Codex 仍用 `node scripts/components.mjs detail 42`。返回的 `resources.item
 1. 在「从 PDF 录入」或「关联数据手册」选择文件，打开「AI 读原图」，填写 PDF 页码并点「读取原图并核对」。建议先看引脚表，再看电气特性表。此入口总是单独读取所选页并运行 OCR，语言沿用「扫描识别」。
 2. 浏览器有已就绪的图像模型时，应用将带表头和网格线的 PNG 与本页 OCR 行一起交给本机模型。没有模型时，展开「交给 Codex 读图」，确认手册可以分享后，把下载的 PNG 和指令一起发给 Codex，再把 JSON 贴回页面。单页工具不会自动外发或下载模型。
 3. 对照放大的原图，检查封装列、型号、测试条件、正负号与单位。即使文字能对应，也要检查列位。勾选需要的行并加入草稿。同页同原文的初始候选可能被替换，其他行追加。文字层和 OCR 有差异时需检查重复项。只选择适用的型号和封装，或为每组标明范围。
-4. 可编辑每个脚位的封装与参数的最小、标称、典型、最大值，空格保持为空。核对后确认入库。详情的 `resources.items[].datasheet` 保留分列参数 `min`、`nom`、`typ`、`max`、`conditions`、`variant` 与引脚 `packageType`，未提供的字段省略。查询时优先使用此快照，普通元件参数仅含摘要。
+4. 可编辑每个脚位的封装与参数的最小、标称、典型、最大值，空格保持为空。核对后确认入库。详情的 `resources.items[].datasheet` 保留分列参数 `min`、`nom`、`typ`、`max`、`conditions`、`variant` 与引脚 `packageType`，未提供的字段省略。查特定手册时使用此快照，查当前有效参数和引脚时使用 currentSheet。
 
 [三份手册原图对比报告](docs/datasheet-vision-2026-12-18.md)
 

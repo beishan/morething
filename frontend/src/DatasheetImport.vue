@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import ArchiveMerge from './ArchiveMerge.vue'
+import type { Decision } from './merge'
 import AutoVision from './AutoVision.vue'
 import VisionOptions from './VisionSettings.vue'
 import type { VisionPlan, VisionSettings } from './visionService'
@@ -19,6 +21,9 @@ const sheet = ref<Sheet>()
 const settings = ref<VisionSettings | null>()
 const plan = ref<VisionPlan>()
 const draftIssues = computed(() => sheet.value?.parameters.map(p => conflicts(p, sheet.value!.parameters)) ?? [])
+const decision = ref<Decision | null>(null)
+const matchNotice = ref('')
+const comparison = ref<InstanceType<typeof ArchiveMerge>>()
 const autoBusy = ref(false)
 
 function updateDraft(result: Pick<Sheet, 'pins' | 'parameters'>) {
@@ -79,6 +84,8 @@ async function select(selected?: File) {
   checked.value = false
   preview.value = false
   URL.revokeObjectURL(url.value)
+  decision.value = null
+  matchNotice.value = ''
   plan.value = undefined
   sheet.value = undefined
   parsing.value = true
@@ -121,7 +128,7 @@ async function select(selected?: File) {
 }
 
 async function save() {
-  if (!checked.value || !sheet.value || saving.value || autoBusy.value) return
+  if (!decision.value || !checked.value || !sheet.value || saving.value || autoBusy.value) return
   for (const spec of sheet.value.parameters) {
     if (spec.min !== undefined) {
       spec.value = limits(spec)
@@ -136,13 +143,16 @@ async function save() {
   try {
     const body = new FormData()
     body.append('file', file)
-    const draft = JSON.stringify({ confirmed: true, requestKey: key, componentId: props.target?.id,
+    const draft = JSON.stringify({ confirmed: true, requestKey: key, ...decision.value,
       name: name.value, title: title.value, sheet: sheet.value },
       (field, value) => ['source', 'modelSource', 'packageSource'].includes(field) ? undefined : value)
     body.append('draft', new Blob([draft], { type: 'application/json' }))
     const response = await fetch('/api/v1/datasheets', { method: 'POST', headers: await csrfHeaders(), body })
     if (response.status === 409) {
-      error.value = '此草稿已经入库，请关闭并刷新列表核对'
+      checked.value = false
+      decision.value = null
+      comparison.value?.refresh()
+      error.value = '档案已变化或本次手册已保存，请重新核对档案和历史版本'
       return
     }
     if (!response.ok) throw new Error()
@@ -158,8 +168,8 @@ async function save() {
 <template>
   <div class="sheet">
     <header><h3>从数据手册录入</h3><button :disabled="saving" @click="emit('close')">取消</button></header>
-    <p v-if="target">关联至 {{ target.name }} · {{ target.model }} {{ target.packageType }}，保留原档案与库存。</p>
-    <p v-else>确认后才保存完整原件并新建零库存元件。若已建档，请从该元件的「关联数据手册」进入。</p>
+    <p v-if="target">关联至 {{ target.name }} · {{ target.model }} {{ target.packageType }}，可仅关联或合并选中项，库存不变。</p>
+    <p v-else>识别后按型号查找已有档案。确认后才保存原件、合并更新或新建零库存元件。</p>
     <VisionOptions :disabled="parsing || saving || autoBusy" @ready="value => settings = value" />
     <details>
       <summary>扫描识别 · {{ scan.mode === 'auto' ? '自动' : scan.mode === 'force' ? '强制 OCR' : '仅文字层' }}</summary>
@@ -193,6 +203,7 @@ async function save() {
         @change="event => select((event.target as HTMLInputElement).files?.[0])">
     </label>
     <p role="status">{{ status }}</p>
+    <button v-if="matchNotice" type="button" @click="comparison?.show()">{{ matchNotice }} ↓</button>
     <p v-if="scanNote" class="warn">{{ scanNote }}</p>
     <button v-if="sheet && !preview" @click="preview = true">对照 PDF 原件</button>
     <Reader v-if="preview" :url="url" :name="title" @close="preview = false" />
@@ -215,7 +226,7 @@ async function save() {
         if ((event.target as HTMLElement).closest('button')) checked = false
       }">
         <label>手册标题<input v-model="title" required maxlength="160"></label>
-        <label v-if="!target">元件名称<input v-model="name" required maxlength="160"></label>
+        <label v-if="!target">元件名称<input v-model="name" :required="!decision?.componentId" maxlength="160"></label>
         <label>型号<input v-model="sheet.model" required maxlength="160">
           <small v-if="sheet.modelSource">第 {{ sheet.modelPage }} 页 · {{ sheet.modelSource }}</small>
         </label>
@@ -273,10 +284,12 @@ async function save() {
       <p v-if="draftIssues.some(row => row.length)" class="warn" role="status">
         草稿有 {{ draftIssues.filter(row => row.length).length }} 行参数存在冲突。请核对单位、列位和测试条件。
       </p>
-      <label class="check"><input v-model="checked" type="checkbox" required :disabled="saving">
+      <ArchiveMerge ref="comparison" :sheet="sheet" :target-id="target?.id" :disabled="saving"
+        @notice="value => matchNotice = value" @decision="value => { decision = value; checked = false }" />
+      <label class="check"><input v-model="checked" type="checkbox" required :disabled="saving || !decision || autoBusy">
         我已核对型号、封装、参数条件和引脚，确认保存这些内容及原件
       </label>
-      <button :disabled="!checked || saving || autoBusy">{{ saving ? '正在保存…' : '确认入库' }}</button>
+      <button :disabled="!checked || !decision || saving || autoBusy">{{ saving ? '正在保存…' : decision?.merge ? '确认合并更新' : decision?.componentId ? '确认关联手册' : '确认入库' }}</button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
   </div>

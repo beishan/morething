@@ -26,12 +26,37 @@ class DatasheetController {
     private final AttachmentStorage storage;
     private final TransactionTemplate transaction;
     private final ObjectMapper mapper;
+    private final DatasheetArchive archive;
 
-    DatasheetController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction, ObjectMapper mapper) {
+    DatasheetController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction, ObjectMapper mapper, DatasheetArchive archive) {
+        this.archive = archive;
         this.jdbc = jdbc;
         this.storage = storage;
         this.transaction = transaction;
         this.mapper = mapper;
+    }
+
+    private long owner(Principal principal) {
+        return jdbc.query("SELECT id FROM sys_user WHERE username = ? AND enabled",
+                (row, index) -> row.getLong(1), principal.getName()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+    }
+
+    @GetMapping("/matches")
+    ComponentCatalog.Page<DatasheetArchive.Match> matches(Principal principal, @RequestParam String model,
+            @RequestParam(defaultValue = "9223372036854775807") long before) {
+        return archive.matches(owner(principal), text(model, 160, true), before);
+    }
+
+    @GetMapping("/{id}/baseline")
+    DatasheetArchive.State baseline(Principal principal, @PathVariable long id) {
+        return archive.state(owner(principal), id);
+    }
+
+    @GetMapping("/{id}/history")
+    List<DatasheetArchive.Version> history(Principal principal, @PathVariable long id,
+            @RequestParam(defaultValue = "9223372036854775807") long before) {
+        return archive.history(owner(principal), id, before);
     }
 
     @PostMapping
@@ -42,9 +67,8 @@ class DatasheetController {
         Sheet sheet = validate(draft.sheet());
         String name = text(draft.name(), 160, draft.componentId() == null);
         String title = text(draft.title(), 160, true);
-        long owner = jdbc.query("SELECT id FROM sys_user WHERE username = ? AND enabled",
-                (row, index) -> row.getLong(1), principal.getName()).stream().findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        long owner = owner(principal);
+        if (draft.merge() != null && draft.componentId() == null) throw invalid();
         String json = mapper.writeValueAsString(sheet);
         try {
             // Keep commit inside the storage callback so rollback also removes the file.
@@ -53,17 +77,23 @@ class DatasheetController {
                     throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
                 }
                 return transaction.execute(status -> {
+                    if (draft.componentId() == null) archive.checkNew(owner, sheet.model(), draft.allowDuplicate());
                     long component = component(owner, draft.componentId(), name, sheet);
+                    var base = draft.merge() == null ? null : archive.state(owner, component);
                     long resource = jdbc.queryForObject("""
-                            INSERT INTO technical_resource (owner_id, title, kind, model, content, datasheet, import_key)
-                            VALUES (?, ?, 'DATASHEET', ?, ?, ?::jsonb, ?) RETURNING id
-                            """, Long.class, owner, title, sheet.model(), summary(sheet), json, draft.requestKey());
+                            INSERT INTO technical_resource (owner_id, title, kind, model, content, datasheet, import_key, reference_only)
+                            VALUES (?, ?, 'DATASHEET', ?, ?, ?::jsonb, ?, ?) RETURNING id
+                            """, Long.class, owner, title, sheet.model(), summary(sheet), json, draft.requestKey(),
+                            draft.componentId() != null && base == null);
                     jdbc.update("INSERT INTO component_resource (owner_id, component_id, resource_id) VALUES (?, ?, ?)",
                             owner, component, resource);
                     jdbc.update("""
                             INSERT INTO technical_resource_file (owner_id, resource_id, storage_key, name, media_type, size_bytes)
                             VALUES (?, ?, ?, ?, ?, ?)
                             """, owner, resource, stored.key(), stored.name(), stored.mediaType(), stored.sizeBytes());
+                    if (draft.componentId() == null || base != null) {
+                        archive.record(owner, component, resource, sheet, base, draft.merge());
+                    }
                     return new Result(Long.toString(component), Long.toString(resource));
                 });
             });
@@ -74,7 +104,7 @@ class DatasheetController {
 
     private long component(long owner, Long id, String name, Sheet sheet) {
         if (id != null) {
-            return jdbc.query("SELECT id FROM component WHERE owner_id = ? AND id = ? FOR KEY SHARE",
+            return jdbc.query("SELECT id FROM component WHERE owner_id = ? AND id = ? FOR UPDATE",
                     (row, index) -> row.getLong(1), owner, id).stream().findFirst()
                     .orElseThrow(InventoryController::missing);
         }
@@ -86,7 +116,7 @@ class DatasheetController {
                 """, Long.class, owner, name, sheet.model(), sheet.packageType(), encode(parameters));
     }
 
-    private static Sheet validate(Sheet sheet) {
+    static Sheet validate(Sheet sheet) {
         if (sheet == null || sheet.parameters() == null || sheet.pins() == null
                 || sheet.parameters().size() > 40 || sheet.pins().size() > 256) throw invalid();
         return new Sheet(text(sheet.model(), 160, true), page(sheet.modelPage()),
@@ -103,12 +133,12 @@ class DatasheetController {
                             + (max.isEmpty() ? "" : "Max " + max + " · ")).replaceFirst(" · $", "");
                     String value = text(limits.isEmpty() ? p.value() : limits, 240, true);
                     return new Spec(text(p.name(), 80, true), value, text(p.unit(), 32, false),
-                            page(p.page()), min, nom, typ, max, text(p.conditions(), 500, false), text(p.variant(), 160, false));
+                            page(p.page()), min, nom, typ, max, text(p.conditions(), 500, false), text(p.variant(), 160, false), null);
                 }).toList(),
                 sheet.pins().stream().map(p -> {
                     if (p == null) throw invalid();
                     return new Pin(text(p.number(), 32, true), text(p.name(), 80, true),
-                            text(p.description(), 240, false), page(p.page()), text(p.packageType(), 80, false));
+                            text(p.description(), 240, false), page(p.page()), text(p.packageType(), 80, false), null);
                 }).toList());
     }
 
@@ -138,7 +168,8 @@ class DatasheetController {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
 
-    record Draft(boolean confirmed, UUID requestKey, Long componentId, String name, String title, Sheet sheet) {}
+    record Draft(boolean confirmed, UUID requestKey, Long componentId, String name, String title, Sheet sheet,
+                 boolean allowDuplicate, DatasheetArchive.Selection merge) {}
     record Sheet(String model, Integer modelPage, String packageType, Integer packagePage,
                  List<Spec> parameters, List<Pin> pins) {}
     record Spec(String name, String value, String unit, Integer page,
@@ -147,8 +178,10 @@ class DatasheetController {
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String typ,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String max,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String conditions,
-                @JsonInclude(JsonInclude.Include.NON_EMPTY) String variant) {}
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String variant,
+                @JsonInclude(JsonInclude.Include.NON_NULL) String sourceId) {}
     record Pin(String number, String name, String description, Integer page,
-               @JsonInclude(JsonInclude.Include.NON_EMPTY) String packageType) {}
+               @JsonInclude(JsonInclude.Include.NON_EMPTY) String packageType,
+               @JsonInclude(JsonInclude.Include.NON_NULL) String sourceId) {}
     record Result(String componentId, String resourceId) {}
 }

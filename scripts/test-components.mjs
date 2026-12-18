@@ -23,6 +23,11 @@ async function request(path, status, method = 'GET', body, token) {
   }
   const response = await fetch(root + path, { method, body, headers, redirect: 'error' })
   if (token === undefined && response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
+  if (Array.isArray(status)) {
+    assert.ok(status.includes(response.status), method + ' ' + path + ' returned ' + response.status)
+    await response.text()
+    return response.status
+  }
   assert.equal(response.status, status, method + ' ' + path + ' returned ' + response.status)
   if (status < 300 && status !== 204) return response.json()
 }
@@ -32,6 +37,13 @@ await request('/auth/login', 204, 'POST', new URLSearchParams({ username: 'catal
 csrf = await request('/auth/csrf', 200)
 const legacy = await request('/components?keyword=legacy', 200)
 assert.deepEqual(legacy.map(c => [c.id, c.quantity, c.parameters]), [['1', 7, []]])
+if (process.env.MORETHING_TEST_LEGACY_SHEET === '1') {
+  const legacySheet = await request('/datasheets/1/baseline', 200)
+  assert.equal(legacySheet.sheet.pins[0].name, 'GND')
+  assert.equal(legacySheet.component.quantity, 7)
+  assert.ok(legacySheet.sheet.pins[0].sourceId)
+  assert.deepEqual(await request('/datasheets/1/history', 200), [])
+}
 const profile = { name: '稳压器', model: 'TEST-33', manufacturer: 'TestCo', packageType: 'SOT-23',
   minimumQuantity: 5, parameters: [{ name: '输出电压', value: '3.3', unit: 'V' }] }
 await request('/components', 400, 'POST', { ...profile, parameters: [null] })
@@ -72,7 +84,7 @@ assert.deepEqual(cli('detail', id), detail)
 // Optionally exercise the confirm endpoint with a local, non-sensitive sample PDF.
 if (process.env.MORETHING_TEST_PDF) {
   const file = readFileSync(process.env.MORETHING_TEST_PDF)
-  const sheet = { model: 'REG-33', modelPage: 1, packageType: 'SOT-223', packagePage: 1,
+  const sheet = { model: 'REG-33-' + crypto.randomUUID().slice(0, 8), modelPage: 1, packageType: 'SOT-223', packagePage: 1,
     parameters: [{ name: '输出电压', value: '3.3', unit: 'V', page: 1 }],
     pins: [{ number: '1', name: 'GND', description: '接地', page: 2 }] }
   const draft = { confirmed: true, requestKey: crypto.randomUUID(), name: '稳压器', title: '手册', sheet }
@@ -110,7 +122,74 @@ if (process.env.MORETHING_TEST_PDF) {
   const after = await read('/' + id, token)
   assert.deepEqual(after.component, detail.component)
   assert.deepEqual(after.resources.items[0].datasheet, vision)
-  console.log('Datasheet integration checks passed')
+  const path = '/datasheets/' + saved.componentId
+  const history = () => request(path + '/history', 200)
+  const state = () => request(path + '/baseline', 200)
+  const firstState = await state()
+  assert.equal(firstState.sheet.pins[0].sourceId, saved.resourceId)
+  await request('/datasheets/2/baseline', 404)
+  assert.deepEqual(await request('/datasheets/2/history', 200), [])
+  const matches = async value => (await request('/datasheets/matches?model=' + encodeURIComponent(value), 200)).items
+  assert.deepEqual((await matches('OLD-1')).map(m => m.id), ['1'])
+  assert.equal((await matches('reg -33' + sheet.model.slice(6)))[0].id, saved.componentId)
+  assert.deepEqual(await matches(sheet.model + 'A'), [])
+  await submit({ requestKey: crypto.randomUUID() }, 409)
+  await submit({ requestKey: crypto.randomUUID(), allowDuplicate: true }, 201)
+  assert.equal((await matches(sheet.model)).length, 2)
+
+  const moves = '/components/' + saved.componentId + '/movements'
+  await request(moves, 200, 'POST', { ...movement, requestKey: crypto.randomUUID(), quantity: 7 })
+  const ledger = await request(moves, 200)
+  const update = { ...sheet, parameters: [{ ...sheet.parameters[0], value: '5' }, vision.parameters[0]],
+    pins: [{ ...sheet.pins[0], name: 'VCC' }, { ...sheet.pins[0], number: '2' }] }
+  const fields = { componentId: saved.componentId, sheet: update, requestKey: crypto.randomUUID() }
+  const merge = { revision: firstState.revision, parameters: [0], pins: [1] }
+  await submit({ ...fields, merge, confirmed: false }, 400)
+  await submit({ ...fields, merge, componentId: '2' }, 404)
+  await submit({ ...fields, merge, sheet: { ...update, packageType: 'D' } }, 400)
+  await submit({ ...fields, merge: { ...merge, pins: [2] } }, 400)
+  await submit({ ...fields, merge: { ...merge, pins: [0, 0] } }, 400)
+  assert.equal((await history()).length, 1)
+  assert.deepEqual((await state()).sheet, firstState.sheet)
+  const updated = await submit({ ...fields, merge }, 201)
+  await submit({ ...fields, merge }, 409)
+  await submit({ ...fields, merge, requestKey: crypto.randomUUID() }, 409)
+  const next = await state()
+  assert.equal(next.component.quantity, 7)
+  assert.deepEqual(await request(moves, 200), ledger)
+  assert.equal(next.sheet.parameters.length, 1)
+  assert.equal(next.sheet.parameters[0].value, '5')
+  assert.deepEqual(next.sheet.pins.map(p => [p.name, p.sourceId]), [['GND', saved.resourceId], ['GND', updated.resourceId]])
+  const versions = await history()
+  assert.equal(versions.length, 2)
+  assert.deepEqual(versions[0].previous, firstState.sheet)
+  assert.deepEqual(versions[0].current, next.sheet)
+  const view = cli('detail', saved.componentId)
+  assert.deepEqual(view.currentSheet, next.sheet)
+  assert.equal(view.component.parameters[0].value, '5')
+  assert.deepEqual(view.resources.items.map(r => r.datasheet), [update, sheet])
+  assert.equal((await request('/resources/' + saved.resourceId + '/files', 200))[0].id, files[0].id)
+  await submit({ ...fields, requestKey: crypto.randomUUID() }, 201)
+  assert.deepEqual(await state(), next)
+  const concurrent = await Promise.all(['6', '7'].map(value => submit({
+    ...fields, requestKey: crypto.randomUUID(), merge: { ...merge, revision: next.revision, pins: [] },
+    sheet: { ...update, parameters: [{ ...sheet.parameters[0], value }] },
+  }, [201, 409])))
+  assert.deepEqual(concurrent.sort(), [201, 409])
+  assert.equal((await history()).length, 3)
+  assert.deepEqual(await request(moves, 200), ledger)
+  const manual = '/datasheets/' + id + '/baseline'
+  const original = await request(manual, 200)
+  await submit({ componentId: id, requestKey: crypto.randomUUID(), sheet: { ...sheet, model: profile.model,
+    packageType: profile.packageType } }, 201)
+  assert.deepEqual(await request(manual, 200), original)
+  const manualUpdate = { ...fields, componentId: id, sheet: { ...update, model: profile.model,
+    packageType: profile.packageType }, merge: { ...merge, revision: original.revision }, requestKey: crypto.randomUUID() }
+  await request('/components/' + id, 200, 'PUT', { ...profile, parameters: [{ ...profile.parameters[0], value: '9' }] })
+  await submit(manualUpdate, 409)
+  assert.equal((await request(manual, 200)).sheet.parameters[0].value, '9')
+  await request('/components/' + id, 200, 'PUT', { ...profile, storageLocation: 'A1' })
+  console.log('Datasheet merge, selection, history, isolation, concurrency and inventory checks passed')
 }
 await request('/component-access', 204, 'DELETE')
 await read('/' + id, token, 401)

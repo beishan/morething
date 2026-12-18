@@ -16,7 +16,10 @@ class ComponentCatalog {
 
     private final ObjectMapper mapper;
 
-    ComponentCatalog(JdbcTemplate jdbc, ObjectMapper mapper) {
+    private final DatasheetArchive archive;
+
+    ComponentCatalog(JdbcTemplate jdbc, ObjectMapper mapper, DatasheetArchive archive) {
+        this.archive = archive;
         this.mapper = mapper;
         this.jdbc = jdbc;
     }
@@ -45,7 +48,7 @@ class ComponentCatalog {
                 row.getString("kind"), row.getString("model"), row.getString("content"), row.getString("source_url"),
                 snapshot(row.getString("datasheet"))),
                 owner, id, before);
-        return new Detail(component, page(resources, Resource::id));
+        return new Detail(component, page(resources, Resource::id), archive.state(owner, id).sheet());
     }
 
     private JsonNode snapshot(String json) {
@@ -64,5 +67,5 @@ class ComponentCatalog {
     record Resource(String id, String title, String kind, String model, String content, String sourceUrl,
                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode datasheet) {}
     record Page<T>(List<T> items, String nextBefore) {}
-    record Detail(Component component, Page<Resource> resources) {}
+    record Detail(Component component, Page<Resource> resources, DatasheetController.Sheet currentSheet) {}
 }
