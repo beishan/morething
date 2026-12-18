@@ -1,6 +1,14 @@
 name: morething
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 services:
   postgres:
+    <<: *runtime
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: morething
@@ -14,8 +22,17 @@ services:
       timeout: 3s
       retries: 12
   backend:
+    <<: *runtime
     image: ${BACKEND_IMAGE:-morething-backend:local}
     build: ../backend
+    group_add:
+      - "${MORETHING_DATA_GID:-10001}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
     environment:
       MORETHING_BOOTSTRAP_USERNAME: ${MORETHING_BOOTSTRAP_USERNAME:-}
       MORETHING_BOOTSTRAP_PASSWORD: ${MORETHING_BOOTSTRAP_PASSWORD:-}
@@ -34,12 +51,20 @@ services:
       postgres:
         condition: service_healthy
   frontend:
+    <<: *runtime
     image: ${FRONTEND_IMAGE:-morething-frontend:local}
     build: ../frontend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- -T 4 http://127.0.0.1/api/health | grep -q '\"status\":\"UP\"'"]
+      interval: 5s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
     ports:
       - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8391}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 volumes:
   postgres_data:
   manual_files:

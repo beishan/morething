@@ -3,3 +3,8 @@ dist
 
 public/pdf-assets
 public/ocr
+
+.env
+.env.*
+.npmrc
+*.log

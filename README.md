@@ -45,21 +45,7 @@ mvn -f backend/pom.xml verify
 
 ## 发布到 NAS
 
-1. 在 NAS Jenkins 建立 **Pipeline script from SCM**，仓库使用
-   `git@github.com:beishan/morething.git`，配置可读取该仓库的 SSH 凭据。
-   初始发布分支设为 `main`。执行节点需要 Bash、curl、Docker Compose v2
-   以及连接 NAS Docker 的权限。
-2. 在 Jenkins 建立 Secret file 凭据 `morething-production-env`。内容参考
-   `.env.example`，填入生产密码和首次启动账号。若要从局域网或代理访问，
-   将 `FRONTEND_BIND` 设为 NAS 的局域网地址。使用 HTTPS 时启用
-   `MORETHING_SECURE_COOKIE=true`。
-3. 在 Jenkins 执行环境配置 `MORETHING_HEALTH_URL`，例如
-   `http://NAS-IP:8391/api/health`。使用 Jenkins 容器可达的地址。
-4. 运行流水线。前端构建包含 TypeScript 检查，后端构建运行 Maven 打包。
-   Jenkins 以构建号和提交号标记镜像，通过 Compose 发布并检查网页入口。
-   发布失败时自动尝试恢复上一组应用镜像，Jenkins 仍报告本次发布失败。
-
-回退使用当前数据库和配置。发布包含数据库变更时，需确保旧镜像仍能读取升级后的结构。
+在现有 Jenkins 新建独立 Pipeline，SCM 使用 `git@github.com:beishan/morething.git`、`*/main` 和仓库根目录的 `Jenkinsfile`。首次运行默认仅隔离验证。按 [NAS 配置与发版手册](docs/jenkins-nas-deployment.md) 准备 Secret file 凭据 `morething-production-env`，再选择 `deploy` 发布。默认网页端口 8391，数据库和后端仅在项目网络内访问。应用回退选 `rollback`，数据库与附件保持现状。
 
 ## 灵感收集箱
 
