@@ -45,7 +45,7 @@ mvn -f backend/pom.xml verify
 
 ## 发布到 NAS
 
-在现有 Jenkins 新建独立 Pipeline，SCM 使用 `git@github.com:beishan/morething.git`、`*/main` 和仓库根目录的 `Jenkinsfile`。首次运行默认仅隔离验证。按 [NAS 配置与发版手册](docs/jenkins-nas-deployment.md) 准备 Secret file 凭据 `morething-production-env`，再选择 `deploy` 发布。默认网页端口 8391，数据库和后端仅在项目网络内访问。应用回退选 `rollback`，数据库与附件保持现状。
+在现有 Jenkins 新建独立 Pipeline，SCM 使用 `git@github.com:beishan/morething.git`、`*/main` 和仓库根目录的 `Jenkinsfile`。在任务配置中禁用并发构建，并手动添加选项参数 `ACTION`（依次为 `verify`、`deploy`、`rollback`）。未配置参数时只运行隔离验证。按 [NAS 配置与发版手册](docs/jenkins-nas-deployment.md) 准备 Secret file 凭据 `morething-production-env`，再选择 `deploy` 发布。默认网页端口 8391，数据库和后端仅在项目网络内访问。应用回退选 `rollback`，数据库与附件保持现状。
 
 ## 灵感收集箱
 

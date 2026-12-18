@@ -1,14 +1,20 @@
-// Scripted Pipeline, loaded from the trusted main branch by Pipeline script from SCM.
-properties([
-    disableConcurrentBuilds(),
-    parameters([
-        choice(name: 'ACTION', choices: ['verify', 'deploy', 'rollback'],
-               description: 'verify 仅隔离验证，deploy 验证后发布，rollback 恢复上次应用镜像'),
-        string(name: 'NAS_HOST', defaultValue: '', description: '可选，Jenkins 能直连的 NAS IPv4 或主机名，填写后额外验证 HTTP 入口'),
-        string(name: 'FRONTEND_PORT', defaultValue: '', description: '留空沿用环境文件或默认 8391'),
-        string(name: 'NPM_REGISTRY', defaultValue: '', description: '可选，已信任的 HTTPS npm 源，不含凭据')
-    ])
-])
+// Configure parameters and disable concurrent builds in the Jenkins job, as in aibook.
+def checkoutMain(String credentialId) {
+    def repo = 'git@github.com:beishan/morething.git'
+    if (credentialId) {
+        git branch: 'main', url: repo, credentialsId: credentialId
+        return
+    }
+    // Some Scripted installations expose checkout and git but no scm global.
+    def source
+    try {
+        source = scm
+    } catch (MissingPropertyException ignored) {
+        git branch: 'main', url: repo
+        return
+    }
+    checkout source
+}
 
 def action = params.ACTION ?: 'verify'
 def registry = (params.NPM_REGISTRY ?: '').trim()
@@ -22,7 +28,7 @@ node {
             stage('Checkout') {
                 retry(3) {
                     deleteDir()
-                    timeout(time: 8, unit: 'MINUTES') { checkout scm }
+                    timeout(time: 8, unit: 'MINUTES') { checkoutMain((params.GIT_CREDENTIALS_ID ?: '').trim()) }
                 }
                 sh 'test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)"'
                 def revision = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()

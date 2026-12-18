@@ -31,13 +31,25 @@ Jenkins 需有权限访问 NAS Docker，通常经已挂载的 /var/run/docker.so
 | Remote / Branch Specifier | origin / `*/main` |
 | Script Path | `Jenkinsfile` |
 
-首次点 **Build Now**。Jenkinsfile 注册参数并默认执行 verify，不需要生产凭据。之后用 **Build with Parameters**。每次都核对实际检出的主线提交。无需 Git Parameter 插件。不要给另一个任务配置相同的生产项目。
+在任务「配置 → General」中勾选 **不允许并发构建**（Do not allow concurrent builds），让后续构建排队，不要中止运行中的发布。和 aibook 一样，参数由任务页面维护。无需安装额外插件或执行 `properties` 步骤。
+
+- 只验证时，可直接点 **Build Now**，未设置 ACTION 时默认 verify，无需生产凭据。
+- 要发布，在「配置」中勾选 **参数化构建过程**，新增 **选项参数**（Choice Parameter），名称填 `ACTION`，选项按下列顺序每行一个。保存后点 **Build with Parameters**。不要使用 Replay 重放旧脚本。
+
+```text
+verify
+deploy
+rollback
+```
+
+其他参数按需添加为字符串参数，默认留空。流水线优先用可用的 SCM 配置。若没有 scm 全局变量，会像 aibook 一样使用执行节点的 SSH 配置检出 main。需要显式指定 SSH 凭据时设置 GIT_CREDENTIALS_ID。每次都核对实际检出的主线提交。不要给另一个任务配置相同的生产项目。
 
 | 参数 | 用途 |
 | --- | --- |
 | ACTION = verify | 构建前后端，随机项目、回环端口、临时口令和临时卷验证空库启动，结束只清理本次测试资源 |
 | ACTION = deploy | 先执行上述验证，再绑定生产凭据、升级并检查。检查失败尝试自动恢复 |
 | ACTION = rollback | 使用本机上一组应用镜像和当前配置，不重新构建 |
+| GIT_CREDENTIALS_ID | 可选。填写已有 Git SSH 凭据的 ID，不填写私钥内容。显式配置后直接用 git 步骤检出主线 |
 | NAS_HOST | 可选。只填 Jenkins 可直连的 NAS 主机名或 IPv4。填写后检查 http://主机:端口/api/health，留空仍检查容器内首页和接口 |
 | FRONTEND_PORT | 可选。覆盖 Secret file 的同名值，默认 8391。后续发布和回退要沿用同一配置 |
 | NPM_REGISTRY | 可选。仅填受信任的无凭据 HTTPS 地址，留空使用已有默认源 |
@@ -62,6 +74,7 @@ Jenkins 需有权限访问 NAS Docker，通常经已挂载的 /var/run/docker.so
 
 | 现象 | 操作 |
 | --- | --- |
+| No such DSL method 'properties' | 确认任务从 main 读取最新 Jenkinsfile，重新构建。手动配置 ACTION 和禁止并发 |
 | Checkout 失败 | 检查 SSH 凭据、已验证的 GitHub 主机密钥、仓库权限、origin/main 与网络 |
 | 端口或目录错误 | 核对 NAS 宿主机端口、目录真实路径、ACL 和数字 GID，保持 aibook 的端口和目录不变 |
 | Isolated startup 失败 | 检查内存、空间、Compose 能力与容器健康状态。可在测试节点用相同镜像执行下方演练 |

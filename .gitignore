@@ -11,3 +11,6 @@
 
 /frontend/public/pdf-assets/
 /frontend/public/ocr/
+
+# Local Jenkins Secret file
+/morething-production-env
