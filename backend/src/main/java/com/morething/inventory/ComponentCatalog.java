@@ -1,5 +1,7 @@
 package com.morething.inventory;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,7 +14,10 @@ import static com.morething.inventory.InventoryController.*;
 class ComponentCatalog {
     private final JdbcTemplate jdbc;
 
-    ComponentCatalog(JdbcTemplate jdbc) {
+    private final ObjectMapper mapper;
+
+    ComponentCatalog(JdbcTemplate jdbc, ObjectMapper mapper) {
+        this.mapper = mapper;
         this.jdbc = jdbc;
     }
 
@@ -37,16 +42,27 @@ class ComponentCatalog {
                 WHERE c.owner_id = ? AND c.component_id = ? AND r.id < ?
                 ORDER BY r.id DESC LIMIT 21
                 """, (row, index) -> new Resource(row.getString("id"), row.getString("title"),
-                row.getString("kind"), row.getString("model"), row.getString("content"), row.getString("source_url")),
+                row.getString("kind"), row.getString("model"), row.getString("content"), row.getString("source_url"),
+                snapshot(row.getString("datasheet"))),
                 owner, id, before);
         return new Detail(component, page(resources, Resource::id));
+    }
+
+    private JsonNode snapshot(String json) {
+        if (json == null) return null;
+        try {
+            return mapper.readTree(json);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new IllegalStateException(invalid);
+        }
     }
 
     static <T> Page<T> page(List<T> rows, java.util.function.Function<T, String> id) {
         return rows.size() <= 20 ? new Page<>(rows, null) : new Page<>(rows.subList(0, 20), id.apply(rows.get(19)));
     }
 
-    record Resource(String id, String title, String kind, String model, String content, String sourceUrl) {}
+    record Resource(String id, String title, String kind, String model, String content, String sourceUrl,
+                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode datasheet) {}
     record Page<T>(List<T> items, String nextBefore) {}
     record Detail(Component component, Page<Resource> resources) {}
 }

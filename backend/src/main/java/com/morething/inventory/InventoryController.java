@@ -135,7 +135,7 @@ class InventoryController {
                 }).toList());
     }
 
-    private static String encode(List<Parameter> parameters) {
+    static String encode(List<Parameter> parameters) {
         try {
             return JSON.writeValueAsString(parameters);
         } catch (JsonProcessingException e) {

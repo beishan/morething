@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { csrfHeaders } from './auth'
+import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
 import ComponentStock from './ComponentStock.vue'
 import ComponentPurchases from './ComponentPurchases.vue'
@@ -23,6 +24,21 @@ function updateFromPurchase(item: Item, quantity: number) {
   item.quantity = quantity
   stockRevisions.value[item.id] = (stockRevisions.value[item.id] ?? 0) + 1
 }
+const importing = ref<Item | 'new' | null>(null)
+const imported = ref('')
+const resourceRevision = ref(0)
+
+function afterImport(id: string) {
+  const created = importing.value === 'new'
+  importing.value = null
+  imported.value = '手册已保存至元件 #' + id + '，可在「相关技术资料」中查看原件'
+  if (created) {
+    keyword.value = ''
+    lowStock.value = false
+    search()
+  } else resourceRevision.value++
+}
+
 const selected = ref<Item | null>(null)
 const creating = ref(false)
 const keyword = ref('')
@@ -123,16 +139,21 @@ async function save() {
       <template v-if="ready">
         <form @submit.prevent="search">
           <label>搜索元件、厂商、封装、参数或位置
-            <input v-model="keyword" maxlength="160" type="search" :disabled="busy">
+            <input v-model="keyword" maxlength="160" type="search" :disabled="busy || !!importing">
           </label>
           <label class="toggle">
-            <input v-model="lowStock" type="checkbox" :disabled="busy" @change="search">
+            <input v-model="lowStock" type="checkbox" :disabled="busy || !!importing" @change="search">
             仅看低库存
           </label>
-          <button :disabled="busy" type="submit">搜索</button>
+          <button :disabled="busy || !!importing" type="submit">搜索</button>
         </form>
         <ComponentAccess />
-        <button v-if="!creating && !selected" :disabled="busy" @click="edit()">添加元器件</button>
+        <div v-if="!creating && !selected && !importing" class="actions">
+          <button :disabled="busy" @click="edit()">添加元器件</button>
+          <button :disabled="busy" @click="imported = ''; importing = 'new'">从 PDF 录入</button>
+        </div>
+        <p v-if="imported" role="status">{{ imported }}</p>
+        <DatasheetImport v-if="importing === 'new'" @close="importing = null" @saved="afterImport" />
         <form class="profile" v-if="creating || selected" @submit.prevent="save">
           <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
           <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
@@ -173,7 +194,11 @@ async function save() {
             </template>
           </dl>
           <p v-if="item.specification" class="specification">{{ item.specification }}</p>
-          <button :disabled="busy || creating || !!selected" @click="edit(item)">编辑档案</button>
+          <div v-if="!importing && !creating && !selected" class="actions">
+            <button :disabled="busy" @click="edit(item)">编辑档案</button>
+            <button :disabled="busy" @click="imported = ''; importing = item">关联数据手册</button>
+          </div>
+          <DatasheetImport v-if="importing === item" :target="item" @close="importing = null" @saved="afterImport" />
           <details @toggle="event => {
             if ((event.target as HTMLDetailsElement).open && !opened.includes(item.id)) opened.push(item.id)
           }">
@@ -192,7 +217,7 @@ async function save() {
             if ((event.target as HTMLDetailsElement).open && !openedResources.includes(item.id)) openedResources.push(item.id)
           }">
             <summary>相关技术资料</summary>
-            <TechnicalResources v-if="openedResources.includes(item.id)" :component-id="item.id" />
+            <TechnicalResources :key="resourceRevision" v-if="openedResources.includes(item.id)" :component-id="item.id" />
           </details>
         </article>
         <button v-if="more" :disabled="busy" @click="load(true)">加载更多</button>

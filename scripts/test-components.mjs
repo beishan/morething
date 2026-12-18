@@ -1,6 +1,7 @@
 // Node 22+, disposable localhost database only. This rotates the test user's token.
 // Seed catalogtest and other with legacy components 1 and 2 (quantity 7) before V24.
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const password = process.env.MORETHING_TEST_PASSWORD
@@ -16,7 +17,7 @@ async function request(path, status, method = 'GET', body, token) {
     if (cookie) headers.Cookie = cookie
     if (csrf) headers[csrf.headerName] = csrf.token
   }
-  if (body && !(body instanceof URLSearchParams)) {
+  if (body && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(body)
   }
@@ -68,6 +69,44 @@ const cli = (...args) => JSON.parse(execFileSync(process.execPath, ['scripts/com
 }))
 assert.equal(cli('search', 'TEST-33').items[0].id, id)
 assert.deepEqual(cli('detail', id), detail)
+// Optionally exercise the confirm endpoint with a local, non-sensitive sample PDF.
+if (process.env.MORETHING_TEST_PDF) {
+  const file = readFileSync(process.env.MORETHING_TEST_PDF)
+  const sheet = { model: 'REG-33', modelPage: 1, packageType: 'SOT-223', packagePage: 1,
+    parameters: [{ name: '输出电压', value: '3.3', unit: 'V', page: 1 }],
+    pins: [{ number: '1', name: 'GND', description: '接地', page: 2 }] }
+  const draft = { confirmed: true, requestKey: crypto.randomUUID(), name: '稳压器', title: '手册', sheet }
+  const submit = (fields, status, data = file) => {
+    const form = new FormData()
+    form.append('file', new Blob([data], { type: 'application/pdf' }), 'test.pdf')
+    form.append('draft', new Blob([JSON.stringify({ ...draft, ...fields })], { type: 'application/json' }))
+    return request('/datasheets', status, 'POST', form)
+  }
+  const before = await read('?keyword=REG-33', token)
+  await submit({ confirmed: false }, 400)
+  await submit({ componentId: '2' }, 404)
+  await submit({}, 415, 'invalid')
+  await submit({ sheet: { ...sheet, pins: [null] } }, 400)
+  assert.deepEqual(await read('?keyword=REG-33', token), before)
+  const saved = await submit({}, 201)
+  await submit({}, 409)
+  const result = cli('detail', saved.componentId)
+  assert.equal(result.component.quantity, 0)
+  assert.deepEqual(result.resources.items[0].datasheet, sheet)
+  assert.equal(result.resources.items[0].kind, 'DATASHEET')
+  const files = await request('/resources/' + saved.resourceId + '/files', 200)
+  assert.equal(files[0].sizeBytes, file.length)
+  const download = await fetch(root + '/resources/' + saved.resourceId + '/files/' + files[0].id,
+    { headers: { Cookie: cookie } })
+  assert.equal(download.status, 200)
+  assert.ok(file.equals(Buffer.from(await download.arrayBuffer())))
+  const linked = await submit({ componentId: id, requestKey: crypto.randomUUID() }, 201)
+  assert.equal(linked.componentId, id)
+  const after = await read('/' + id, token)
+  assert.deepEqual(after.component, detail.component)
+  assert.deepEqual(after.resources.items[0].datasheet, sheet)
+  console.log('Datasheet integration checks passed')
+}
 await request('/component-access', 204, 'DELETE')
 await read('/' + id, token, 401)
 console.log('Component API checks passed')

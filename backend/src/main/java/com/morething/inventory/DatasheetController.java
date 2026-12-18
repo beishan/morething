@@ -1,0 +1,134 @@
+package com.morething.inventory;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.morething.file.AttachmentStorage;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.security.Principal;
+import java.util.List;
+import java.util.UUID;
+
+import static com.morething.file.AttachmentStorage.Collection.TECHNICAL_RESOURCE;
+import static com.morething.inventory.InventoryController.*;
+
+@RestController
+@RequestMapping("/api/v1/datasheets")
+class DatasheetController {
+    private final JdbcTemplate jdbc;
+    private final AttachmentStorage storage;
+    private final TransactionTemplate transaction;
+    private final ObjectMapper mapper;
+
+    DatasheetController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction, ObjectMapper mapper) {
+        this.jdbc = jdbc;
+        this.storage = storage;
+        this.transaction = transaction;
+        this.mapper = mapper;
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    Result confirm(Principal principal, @RequestPart("draft") Draft draft,
+                   @RequestPart("file") MultipartFile file) throws IOException {
+        if (!draft.confirmed() || draft.requestKey() == null) throw invalid();
+        Sheet sheet = validate(draft.sheet());
+        String name = text(draft.name(), 160, draft.componentId() == null);
+        String title = text(draft.title(), 160, true);
+        long owner = jdbc.query("SELECT id FROM sys_user WHERE username = ? AND enabled",
+                (row, index) -> row.getLong(1), principal.getName()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        String json = mapper.writeValueAsString(sheet);
+        try {
+            // Keep commit inside the storage callback so rollback also removes the file.
+            return storage.store(TECHNICAL_RESOURCE, file, stored -> {
+                if (!"application/pdf".equals(stored.mediaType())) {
+                    throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+                }
+                return transaction.execute(status -> {
+                    long component = component(owner, draft.componentId(), name, sheet);
+                    long resource = jdbc.queryForObject("""
+                            INSERT INTO technical_resource (owner_id, title, kind, model, content, datasheet, import_key)
+                            VALUES (?, ?, 'DATASHEET', ?, ?, ?::jsonb, ?) RETURNING id
+                            """, Long.class, owner, title, sheet.model(), summary(sheet), json, draft.requestKey());
+                    jdbc.update("INSERT INTO component_resource (owner_id, component_id, resource_id) VALUES (?, ?, ?)",
+                            owner, component, resource);
+                    jdbc.update("""
+                            INSERT INTO technical_resource_file (owner_id, resource_id, storage_key, name, media_type, size_bytes)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """, owner, resource, stored.key(), stored.name(), stored.mediaType(), stored.sizeBytes());
+                    return new Result(Long.toString(component), Long.toString(resource));
+                });
+            });
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+    }
+
+    private long component(long owner, Long id, String name, Sheet sheet) {
+        if (id != null) {
+            return jdbc.query("SELECT id FROM component WHERE owner_id = ? AND id = ? FOR KEY SHARE",
+                    (row, index) -> row.getLong(1), owner, id).stream().findFirst()
+                    .orElseThrow(InventoryController::missing);
+        }
+        List<Parameter> parameters = sheet.parameters().stream()
+                .map(p -> new Parameter(p.name(), p.value(), p.unit())).toList();
+        return jdbc.queryForObject("""
+                INSERT INTO component (owner_id, name, model, package_type, parameters)
+                VALUES (?, ?, ?, ?, ?::jsonb) RETURNING id
+                """, Long.class, owner, name, sheet.model(), sheet.packageType(), encode(parameters));
+    }
+
+    private static Sheet validate(Sheet sheet) {
+        if (sheet == null || sheet.parameters() == null || sheet.pins() == null
+                || sheet.parameters().size() > 40 || sheet.pins().size() > 256) throw invalid();
+        return new Sheet(text(sheet.model(), 160, true), page(sheet.modelPage()),
+                text(sheet.packageType(), 80, false), page(sheet.packagePage()),
+                sheet.parameters().stream().map(p -> {
+                    if (p == null) throw invalid();
+                    return new Spec(text(p.name(), 80, true), text(p.value(), 240, true),
+                            text(p.unit(), 32, false), page(p.page()));
+                }).toList(),
+                sheet.pins().stream().map(p -> {
+                    if (p == null) throw invalid();
+                    return new Pin(text(p.number(), 32, true), text(p.name(), 80, true),
+                            text(p.description(), 240, false), page(p.page()));
+                }).toList());
+    }
+
+    private static Integer page(Integer value) {
+        if (value != null && (value < 1 || value > 100000)) throw invalid();
+        return value;
+    }
+
+    private static String ref(Integer page) {
+        return page == null ? "" : " (p." + page + ")";
+    }
+
+    private static String summary(Sheet sheet) {
+        StringBuilder content = new StringBuilder("型号 " + sheet.model() + ref(sheet.modelPage())
+                + "\n封装 " + sheet.packageType() + ref(sheet.packagePage()));
+        sheet.parameters().forEach(p -> content.append("\n").append(p.name()).append(" ")
+                .append(p.value()).append(" ").append(p.unit()).append(ref(p.page())));
+        sheet.pins().forEach(p -> content.append("\nPin ").append(p.number()).append(" ")
+                .append(p.name()).append(" ").append(p.description()).append(ref(p.page())));
+        return text(content.toString(), 30000, true);
+    }
+
+    private static ResponseStatusException invalid() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+
+    record Draft(boolean confirmed, UUID requestKey, Long componentId, String name, String title, Sheet sheet) {}
+    record Sheet(String model, Integer modelPage, String packageType, Integer packagePage,
+                 List<Spec> parameters, List<Pin> pins) {}
+    record Spec(String name, String value, String unit, Integer page) {}
+    record Pin(String number, String name, String description, Integer page) {}
+    record Result(String componentId, String resourceId) {}
+}
