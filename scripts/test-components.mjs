@@ -82,6 +82,10 @@ if (process.env.MORETHING_TEST_PDF) {
     form.append('draft', new Blob([JSON.stringify({ ...draft, ...fields })], { type: 'application/json' }))
     return request('/datasheets', status, 'POST', form)
   }
+  const vision = { ...sheet, parameters: [{ name: 'THRES', value: 'Min 2 · Typ 3 · Max 4', min: '2',
+    typ: '3', max: '4', conditions: 'VCC=5V', variant: 'REG-33', unit: 'V', page: 1 }],
+    pins: [{ ...sheet.pins[0], packageType: 'D' }, { ...sheet.pins[0], packageType: 'DCN', number: '3' }] }
+  await submit({ sheet: { ...vision, parameters: [{ ...vision.parameters[0], conditions: 'x'.repeat(501) }] } }, 400)
   const before = await read('?keyword=REG-33', token)
   await submit({ confirmed: false }, 400)
   await submit({ componentId: '2' }, 404)
@@ -100,11 +104,11 @@ if (process.env.MORETHING_TEST_PDF) {
     { headers: { Cookie: cookie } })
   assert.equal(download.status, 200)
   assert.ok(file.equals(Buffer.from(await download.arrayBuffer())))
-  const linked = await submit({ componentId: id, requestKey: crypto.randomUUID() }, 201)
+  const linked = await submit({ componentId: id, requestKey: crypto.randomUUID(), sheet: vision }, 201)
   assert.equal(linked.componentId, id)
   const after = await read('/' + id, token)
   assert.deepEqual(after.component, detail.component)
-  assert.deepEqual(after.resources.items[0].datasheet, sheet)
+  assert.deepEqual(after.resources.items[0].datasheet, vision)
   console.log('Datasheet integration checks passed')
 }
 await request('/component-access', 204, 'DELETE')

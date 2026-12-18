@@ -1,0 +1,73 @@
+{
+  "ina2193": [
+    [26,"pin","DCN (SOT-23)","1","IN+","positive shunt input"],
+    [26,"pin","D (SOIC)","8","IN+","positive shunt input"],
+    [27,"pin","DCN (SOT-23)","2","IN-","negative shunt and bus sense"],
+    [27,"pin","D (SOIC)","7","IN-","negative shunt and bus sense"],
+    [29,"pin","DCN (SOT-23)","3","GND","ground"],
+    [29,"pin","D (SOIC)","6","GND","ground"],
+    [30,"pin","DCN (SOT-23)","4","VS","supply"],
+    [30,"pin","D (SOIC)","5","VS","supply"],
+    [31,"pin","DCN (SOT-23)","5","SCL","clock"],
+    [31,"pin","D (SOIC)","4","SCL","clock"],
+    [33,"pin","DCN (SOT-23)","6","SDA","data"],
+    [33,"pin","D (SOIC)","3","SDA","data"],
+    [34,"pin","DCN (SOT-23)","7","A0","address bit 0"],
+    [34,"pin","D (SOIC)","2","A0","address bit 0"],
+    [35,"pin","DCN (SOT-23)","8","A1","address bit 1"],
+    [35,"pin","D (SOIC)","1","A1","address bit 1"]
+  ],
+  "tmp1023": [
+    [12,"pin","DRL (SOT563)","1","SCL","clock"],
+    [13,"pin","DRL (SOT563)","2","GND","ground"],
+    [14,"pin","DRL (SOT563)","3","ALERT","alert, open drain"],
+    [15,"pin","DRL (SOT563)","4","ADD0","address selection"],
+    [16,"pin","DRL (SOT563)","5","V+","supply"],
+    [17,"pin","DRL (SOT563)","6","SDA","data, open drain"]
+  ],
+  "ne5553": [
+    [33,"pin","NE555 D/P/PS/PW","5","CONT","comparator control"],
+    [33,"pin","SE555 FK (LCCC)","12","CONT","comparator control"],
+    [35,"pin","NE555 D/P/PS/PW","7","DISCH","discharge"],
+    [35,"pin","SE555 FK (LCCC)","17","DISCH","discharge"],
+    [36,"pin","NE555 D/P/PS/PW","1","GND","ground"],
+    [36,"pin","SE555 FK (LCCC)","2","GND","ground"],
+    [40,"pin","NE555 D/P/PS/PW","3","OUT","timer output"],
+    [40,"pin","SE555 FK (LCCC)","7","OUT","timer output"],
+    [41,"pin","NE555 D/P/PS/PW","4","RESET","active-low reset"],
+    [41,"pin","SE555 FK (LCCC)","10","RESET","active-low reset"],
+    [42,"pin","NE555 D/P/PS/PW","6","THRES","end of timing"],
+    [42,"pin","SE555 FK (LCCC)","15","THRES","end of timing"],
+    [43,"pin","NE555 D/P/PS/PW","2","TRIG","start timing"],
+    [43,"pin","SE555 FK (LCCC)","5","TRIG","start timing"],
+    [44,"pin","NE555 D/P/PS/PW","8","VCC","supply"],
+    [44,"pin","SE555 FK (LCCC)","20","VCC","supply"]
+  ],
+  "ina2195": [
+    [34,"spec","ADC basic resolution","","12","","bits","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219A"],
+    [35,"spec","Shunt voltage, 1 LSB step size","","10","","μV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219A"],
+    [36,"spec","Bus voltage, 1 LSB step size","","4","","mV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219A"],
+    [19,"spec","Input offset","","±10","±100","μV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1, RTI","INA219A"],
+    [34,"spec","ADC basic resolution","","12","","bits","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219B"],
+    [35,"spec","Shunt voltage, 1 LSB step size","","10","","μV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219B"],
+    [36,"spec","Bus voltage, 1 LSB step size","","4","","mV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1","INA219B"],
+    [19,"spec","Input offset","","±10","±50","μV","TA=25°C, VS=3.3V, VIN+=12V, VSHUNT=32mV, PGA=/1, BRNG=1, RTI","INA219B"]
+  ],
+  "tmp1025": [
+    [25,"spec","Resolution","","12","","Bit","TA=25°C, V+=1.4–3.6V","TMP102"],
+    [26,"spec","Conversion time","","10","15","ms","TA=25°C, V+=1.4–3.6V","TMP102"],
+    [34,"spec","Operating supply range","1.4","","3.6","V","TA=25°C","TMP102"],
+    [8,"spec","Temperature error","","±0.5","±2","°C","TA=-25°C to 85°C, V+=1.4–3.6V","TMP102"],
+    [10,"spec","Temperature error","","±1","±3","°C","TA=-40°C to 125°C, V+=1.4–3.6V","TMP102"]
+  ],
+  "ne5554": [
+    [32,"spec","Output current","","","±200","mA","Recommended operating conditions, TA=0–70°C","NE555"]
+  ],
+  "ne5555": [
+    [32,"spec","THRES current","","30","250","nA","VCC=5–15V, TA=25°C (1)","NE555"],
+    [52,"spec","DISCH switch off-state current","","20","100","nA","VCC=5–15V, TA=25°C","NE555"],
+    [25,"spec","THRES voltage","8.8","10","11.2","V","VCC=15V, TA=25°C","NE555"],
+    [29,"spec","THRES voltage","2.4","3.3","4.2","V","VCC=5V, TA=25°C","NE555"],
+    [53,"spec","DISCH switch on-state voltage","","0.15","0.4","V","VCC=5V, IO=8mA, TA=25°C","NE555"]
+  ]
+}

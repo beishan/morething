@@ -1,7 +1,10 @@
 export interface Line { page: number; text: string }
 interface Evidence { page: number | null; source: string }
-export interface Spec extends Evidence { name: string; value: string; unit: string }
-export interface Pin extends Evidence { number: string; name: string; description: string }
+export interface Spec extends Evidence {
+  name: string; value: string; unit: string
+  min?: string; typ?: string; max?: string; conditions?: string; variant?: string
+}
+export interface Pin extends Evidence { packageType?: string; number: string; name: string; description: string }
 export interface Sheet {
   model: string; modelPage: number | null; modelSource: string
   packageType: string; packagePage: number | null; packageSource: string

@@ -87,3 +87,43 @@ export async function readDatasheet(file: File, signal: AbortSignal, progress: (
     if (!signal.aborted) stop()
   }
 }
+
+/** Render the unmodified image separately from the rule-cleared OCR canvas. */
+export async function readVisionPage(file: File, number: number, language: ScanOptions['language'],
+  signal: AbortSignal) {
+  if (!Number.isInteger(number) || number < 1) throw new Error('请输入有效页码')
+  const assets = import.meta.env.BASE_URL + 'pdf-assets/'
+  GlobalWorkerOptions.workerSrc = workerUrl
+  const task = getDocument({
+    data: await file.arrayBuffer(), cMapUrl: assets + 'cmaps/', cMapPacked: true,
+    standardFontDataUrl: assets + 'standard_fonts/', wasmUrl: assets + 'wasm/',
+    iccUrl: assets + 'iccs/', enableXfa: false,
+  })
+  const stop = () => { void task.destroy().catch(() => undefined) }
+  signal.addEventListener('abort', stop, { once: true })
+  const ocr = createReader(language, signal)
+  const canvas = document.createElement('canvas')
+  try {
+    signal.throwIfAborted()
+    const pdf = await task.promise
+    if (number > pdf.numPages) throw new Error('手册共 ' + pdf.numPages + ' 页，请修改页码')
+    const page = await pdf.getPage(number)
+    const { width, height } = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: Math.min(3, 2400 / Math.max(width, height)) })
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    await page.render({ canvas, viewport }).promise
+    const image = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('无法生成原图')), 'image/png'))
+    canvas.width = canvas.height = 0
+    // Image review is still useful when the OCR worker fails or finds no text.
+    const lines = (await ocr.read(page).catch(() => [])).slice(0, 500).map(text => text.slice(0, 500))
+    signal.throwIfAborted()
+    return { image, lines, page: number }
+  } finally {
+    canvas.width = canvas.height = 0
+    ocr.close()
+    signal.removeEventListener('abort', stop)
+    if (!signal.aborted) stop()
+  }
+}

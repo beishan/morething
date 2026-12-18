@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import VisionReview from './VisionReview.vue'
+import { limits } from './vision'
 import { csrfHeaders } from './auth'
 import { requestKey } from './inventory'
 import type { ScanOptions } from './readDatasheet'
@@ -10,7 +12,7 @@ const props = defineProps<{ target?: { id: string; name: string; model: string; 
 const emit = defineEmits<{ close: []; saved: [id: string] }>()
 const sheet = ref<Sheet>()
 const repeated = computed(() => {
-  const numbers = sheet.value?.pins.map(p => p.number.trim().toUpperCase()).filter(Boolean) ?? []
+  const numbers = sheet.value?.pins.map(p => p.number.trim() && [p.packageType, p.number].filter(Boolean).join(' · ').trim().toUpperCase()).filter(Boolean) ?? []
   return [...new Set(numbers.filter((n, i) => numbers.indexOf(n) !== i))]
 })
 const title = ref('')
@@ -100,6 +102,15 @@ async function select(selected?: File) {
 
 async function save() {
   if (!checked.value || !sheet.value || saving.value) return
+  for (const spec of sheet.value.parameters) {
+    if (spec.min !== undefined) {
+      spec.value = limits(spec)
+      if (!spec.value.trim()) {
+        error.value = '请为 ' + spec.name + ' 填写至少一列数值'
+        return
+      }
+    }
+  }
   saving.value = true
   error.value = ''
   try {
@@ -164,6 +175,8 @@ async function save() {
     <p v-if="scanNote" class="warn">{{ scanNote }}</p>
     <button v-if="sheet && !preview" @click="preview = true">对照 PDF 原件</button>
     <Reader v-if="preview" :url="url" :name="title" @close="preview = false" />
+    <VisionReview v-if="sheet" :file="file" :sheet="sheet" :language="scan.language" :first="scan.from || 1"
+      :disabled="saving" @update="result => { Object.assign(sheet!, result); checked = false }" />
     <details v-if="sheet && source.length" @toggle="event => {
       if ((event.target as HTMLDetailsElement).open) prompt = instructions(source)
     }">
@@ -189,9 +202,18 @@ async function save() {
         <strong>电气参数 · {{ sheet.parameters.length }} / 40</strong>
         <div v-for="(p, i) in sheet.parameters" :key="i" class="row">
           <label>参数名<input v-model="p.name" required maxlength="80"></label>
-          <label>值或范围<input v-model="p.value" required maxlength="240"></label>
+          <label v-if="p.min === undefined">值或范围<input v-model="p.value" required maxlength="240"></label>
           <label>单位<input v-model="p.unit" maxlength="32"></label>
           <button type="button" @click="sheet.parameters.splice(i, 1)">移除</button>
+          <template v-if="p.min !== undefined">
+            <div class="columns">
+              <label>最小值<input v-model="p.min" maxlength="64"></label>
+              <label>典型值<input v-model="p.typ" maxlength="64"></label>
+              <label>最大值<input v-model="p.max" maxlength="64"></label>
+            </div>
+            <label class="wide">适用型号<input v-model="p.variant" maxlength="160"></label>
+            <label class="wide">测试条件<textarea v-model="p.conditions" rows="2" maxlength="500" /></label>
+          </template>
           <small v-if="p.page && ocrPages.includes(p.page)" class="warn">
             OCR · 复核正负号、单位{{ /\d\s+[+±−-]?\d/.test(p.value) ? '及各列数值含义' : '' }}
           </small>
@@ -199,12 +221,15 @@ async function save() {
         </div>
         <button v-if="sheet.parameters.length < 40" type="button"
           @click="sheet.parameters.push({ name: '', value: '', unit: '', page: null, source: '' })">＋ 补充参数</button>
+        <button v-if="sheet.parameters.length < 40" type="button"
+          @click="sheet.parameters.push({ name: '', value: '', min: '', typ: '', max: '', unit: '', page: null, source: '' })">＋ 分列录入参数</button>
         <p v-if="sheet.pins.some(p => p.description.startsWith('第 2 列脚号'))" class="warn">
           手册可能有多列封装。脚号取自第一列，第二列仅供核对，请按实际封装修改。
         </p>
         <p v-if="repeated.length" class="warn">检测到重复脚号 {{ repeated.join('、') }}，请核对原图。</p>
         <strong>引脚定义 · {{ sheet.pins.length }} / 256</strong>
         <div v-for="(pin, i) in sheet.pins" :key="i" class="row pin">
+          <label class="wide">适用封装<input v-model="pin.packageType" maxlength="80" placeholder="可留空，沿用元件封装"></label>
           <label>脚号<input v-model="pin.number" required maxlength="32"></label>
           <label>引脚名<input v-model="pin.name" required maxlength="80"></label>
           <label>功能说明<input v-model="pin.description" maxlength="240"></label>
@@ -244,6 +269,9 @@ strong { color: #205857; border-bottom: 1px solid #ccdce6; padding: .6rem 0; }
 .row { display: grid; grid-template-columns: 2fr 2fr 1fr auto; align-items: end; gap: .5rem; }
 .pin { grid-template-columns: 1fr 1.5fr 3fr auto; }
 label, input { min-width: 0; }
+.columns, .wide { grid-column: 1 / -1; }
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.wide textarea { min-width: 0; font: inherit; }
 small { grid-column: 1 / -1; color: #415e78; line-height: 1.5; }
 header button, fieldset button { background: #e2edf5; color: #214b78; }
 .warn, [role=alert] { color: #9b351e; }

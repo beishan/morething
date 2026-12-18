@@ -1,5 +1,6 @@
 package com.morething.inventory;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.morething.file.AttachmentStorage;
 import org.springframework.dao.DuplicateKeyException;
@@ -92,13 +93,20 @@ class DatasheetController {
                 text(sheet.packageType(), 80, false), page(sheet.packagePage()),
                 sheet.parameters().stream().map(p -> {
                     if (p == null) throw invalid();
-                    return new Spec(text(p.name(), 80, true), text(p.value(), 240, true),
-                            text(p.unit(), 32, false), page(p.page()));
+                    String min = text(p.min(), 64, false);
+                    String typ = text(p.typ(), 64, false);
+                    String max = text(p.max(), 64, false);
+                    String limits = ((min.isEmpty() ? "" : "Min " + min + " · ")
+                            + (typ.isEmpty() ? "" : "Typ " + typ + " · ")
+                            + (max.isEmpty() ? "" : "Max " + max + " · ")).replaceFirst(" · $", "");
+                    String value = limits.isEmpty() ? text(p.value(), 240, true) : limits;
+                    return new Spec(text(p.name(), 80, true), value, text(p.unit(), 32, false),
+                            page(p.page()), min, typ, max, text(p.conditions(), 500, false), text(p.variant(), 160, false));
                 }).toList(),
                 sheet.pins().stream().map(p -> {
                     if (p == null) throw invalid();
                     return new Pin(text(p.number(), 32, true), text(p.name(), 80, true),
-                            text(p.description(), 240, false), page(p.page()));
+                            text(p.description(), 240, false), page(p.page()), text(p.packageType(), 80, false));
                 }).toList());
     }
 
@@ -114,9 +122,12 @@ class DatasheetController {
     private static String summary(Sheet sheet) {
         StringBuilder content = new StringBuilder("型号 " + sheet.model() + ref(sheet.modelPage())
                 + "\n封装 " + sheet.packageType() + ref(sheet.packagePage()));
-        sheet.parameters().forEach(p -> content.append("\n").append(p.name()).append(" ")
-                .append(p.value()).append(" ").append(p.unit()).append(ref(p.page())));
-        sheet.pins().forEach(p -> content.append("\nPin ").append(p.number()).append(" ")
+        sheet.parameters().forEach(p -> content.append("\n").append(p.variant().isEmpty() ? "" : "[" + p.variant() + "] ")
+                .append(p.name()).append(" ")
+                .append(p.value()).append(" ").append(p.unit())
+                .append(p.conditions().isEmpty() ? "" : " · " + p.conditions()).append(ref(p.page())));
+        sheet.pins().forEach(p -> content.append("\n").append(p.packageType().isEmpty() ? "" : "[" + p.packageType() + "] ")
+                .append("Pin ").append(p.number()).append(" ")
                 .append(p.name()).append(" ").append(p.description()).append(ref(p.page())));
         return text(content.toString(), 30000, true);
     }
@@ -128,7 +139,13 @@ class DatasheetController {
     record Draft(boolean confirmed, UUID requestKey, Long componentId, String name, String title, Sheet sheet) {}
     record Sheet(String model, Integer modelPage, String packageType, Integer packagePage,
                  List<Spec> parameters, List<Pin> pins) {}
-    record Spec(String name, String value, String unit, Integer page) {}
-    record Pin(String number, String name, String description, Integer page) {}
+    record Spec(String name, String value, String unit, Integer page,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String min,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String typ,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String max,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String conditions,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String variant) {}
+    record Pin(String number, String name, String description, Integer page,
+               @JsonInclude(JsonInclude.Include.NON_EMPTY) String packageType) {}
     record Result(String componentId, String resourceId) {}
 }
