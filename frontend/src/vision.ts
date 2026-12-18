@@ -13,7 +13,7 @@ export function visionPrompt(page: VisionPage) {
     'Return JSON only: {"page":' + page.page + ',"rows":[...]}. ' +
     'For each pin emit [line,"pin",package,number,signal,function]. Include the applicable model in package when ' +
     'package availability differs by model. Use one row per package column and pin. ' +
-    'For electrical tables emit [line,"spec",parameter,min,typ,max,unit,conditions,variant]. ' +
+    'For electrical tables emit [line,"spec",parameter,min,typ,max,unit,conditions,variant,nom]. NOM is nominal, never TYP. ' +
     'Read each variant separately. Preserve signs, footnotes, row-specific and applicable table-wide test conditions. ' +
     'Use strings for all fields except the zero-based OCR line index. Use "" for blank cells. Never fill by guessing. ' +
     'Use -1 if no OCR row matches. Prefer the image when OCR disagrees. Up to 256 pins and 40 specs. OCR rows: ' +
@@ -21,7 +21,8 @@ export function visionPrompt(page: VisionPage) {
 }
 
 export function limits(p: Spec) {
-  return [p.min?.trim() && 'Min ' + p.min.trim(), p.typ?.trim() && 'Typ ' + p.typ.trim(),
+  return [p.min?.trim() && 'Min ' + p.min.trim(), p.nom?.trim() && 'Nom ' + p.nom.trim(),
+    p.typ?.trim() && 'Typ ' + p.typ.trim(),
     p.max?.trim() && 'Max ' + p.max.trim()].filter(Boolean).join(' · ')
 }
 
@@ -46,7 +47,7 @@ function check(item: Pin | Spec): string[] {
     if (!item.packageType || !text.includes(item.packageType)) warnings.push('封装需查表头')
   } else {
     if (!text.toLowerCase().includes(norm(item.name).toLowerCase())) warnings.push('参数名不符')
-    const cells = [item.min, item.typ, item.max].filter((v): v is string => !!v)
+    const cells = [item.min, item.nom, item.typ, item.max].filter((v): v is string => !!v)
     const ordered = cells.map(v => Number(norm(v)))
     if (ordered.every(Number.isFinite) && ordered.some((v, i) => i > 0 && v < ordered[i - 1])) {
       warnings.push('数值次序异常')
@@ -72,7 +73,7 @@ function check(item: Pin | Spec): string[] {
 export function candidates(raw: string, page: VisionPage): Candidate[] {
   if (raw.length > 200000) throw new Error('结果过长')
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''))
-  if (data?.page !== page.page || !Array.isArray(data.rows) || !data.rows.length || data.rows.length > 296) {
+  if (data?.page !== page.page || !Array.isArray(data.rows) || data.rows.length > 296) {
     throw new Error('请核对结果页码与行数')
   }
   return data.rows.map((r: unknown) => {
@@ -88,13 +89,17 @@ export function candidates(raw: string, page: VisionPage): Candidate[] {
     if (r[1] === 'pin' && r.length === 6) {
       item = { ...origin, packageType: field(2, 80), number: field(3, 32, true), name: field(4, 80, true),
         description: field(5, 240) }
-    } else if (r[1] === 'spec' && r.length === 9) {
-      item = { ...origin, name: field(2, 80, true), min: field(3, 64), typ: field(4, 64), max: field(5, 64),
+    } else if (r[1] === 'spec' && (r.length === 9 || r.length === 10)) {
+      item = { ...origin, name: field(2, 80, true), min: field(3, 64), nom: r.length === 10 ? field(9, 64) : '', typ: field(4, 64), max: field(5, 64),
         unit: field(6, 32), conditions: field(7, 500), variant: field(8, 160), value: '' }
       item.value = limits(item)
       if (!item.value) throw new Error('至少需要一个数值')
     } else throw new Error('不支持的候选类型')
-    return { item, warnings: check(item), selected: false }
+    const warnings = check(item)
+    if ('value' in item && item.typ && !item.nom && page.lines.some(line => /\bMIN\s+NOM\s+MAX\b/i.test(line))) {
+      warnings.push('表头含 NOM，请核对是否为标称值')
+    }
+    return { item, warnings, selected: false }
   })
 }
 

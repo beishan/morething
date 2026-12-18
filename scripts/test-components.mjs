@@ -83,7 +83,8 @@ if (process.env.MORETHING_TEST_PDF) {
     return request('/datasheets', status, 'POST', form)
   }
   const vision = { ...sheet, parameters: [{ name: 'THRES', value: 'Min 2 · Typ 3 · Max 4', min: '2',
-    typ: '3', max: '4', conditions: 'VCC=5V', variant: 'REG-33', unit: 'V', page: 1 }],
+    typ: '3', max: '4', conditions: 'VCC=5V', variant: 'REG-33', unit: 'V', page: 1 },
+    { name: 'V+', nom: '3.3', value: 'Nom 3.3', unit: 'V', page: 1 }],
     pins: [{ ...sheet.pins[0], packageType: 'D' }, { ...sheet.pins[0], packageType: 'DCN', number: '3' }] }
   await submit({ sheet: { ...vision, parameters: [{ ...vision.parameters[0], conditions: 'x'.repeat(501) }] } }, 400)
   const before = await read('?keyword=REG-33', token)

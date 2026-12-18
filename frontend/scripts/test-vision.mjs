@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { applyRows, candidates, limits, recognizeImage } from '../src/vision.ts'
 import { extract } from '../src/datasheet.ts'
+import { choosePages } from '../src/visionPages.ts'
 
+const headings = ['Pin functions ... 3', '电气特性', 'Pin functions', 'Recommended operating conditions',
+  'Min Typ Max'].map((text, i) => ({ page: i + 1, text }))
+assert.deepEqual(choosePages(headings, 3), [3, 4, 2])
+assert.deepEqual(choosePages(headings, 2, 4, 5), [4, 5])
+assert.deepEqual(choosePages([], 1, 9), [9])
 const page = { page: 3, lines: ['AO 7 2 Address', 'Output current +200 mA', 'Supply 5 3.3 2 V'],
   image: new Blob(['image'], { type: 'image/png' }) }
 const rows = [
@@ -12,6 +18,13 @@ const rows = [
   [-1, 'spec', 'Power', '', '1', '', 'W', '', ''],
 ]
 const parse = rows => candidates(JSON.stringify({ page: 3, rows }), page)
+assert.deepEqual(parse([]), [])
+const nominal = parse([[2, 'spec', 'Supply', '', '', '', 'V', '', '', '3.3']])[0].item
+assert.equal(nominal.nom, '3.3')
+assert.equal(nominal.value, 'Nom 3.3')
+const header = { ...page, lines: ['MIN NOM MAX', 'Supply 3.3 V'] }
+const ambiguous = candidates(JSON.stringify({ page: 3, rows: [[1, 'spec', 'Supply', '', '3.3', '', 'V', '', '']] }), header)
+assert.ok(ambiguous[0].warnings.some(w => w.includes('NOM')))
 const result = parse(rows)
 assert.ok(result[0].warnings.includes('脚名不符'))
 assert.ok(result[2].warnings.includes('数值或符号不符'))

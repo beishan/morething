@@ -94,14 +94,16 @@ class DatasheetController {
                 sheet.parameters().stream().map(p -> {
                     if (p == null) throw invalid();
                     String min = text(p.min(), 64, false);
+                    String nom = text(p.nom(), 64, false);
                     String typ = text(p.typ(), 64, false);
                     String max = text(p.max(), 64, false);
                     String limits = ((min.isEmpty() ? "" : "Min " + min + " · ")
+                            + (nom.isEmpty() ? "" : "Nom " + nom + " · ")
                             + (typ.isEmpty() ? "" : "Typ " + typ + " · ")
                             + (max.isEmpty() ? "" : "Max " + max + " · ")).replaceFirst(" · $", "");
-                    String value = limits.isEmpty() ? text(p.value(), 240, true) : limits;
+                    String value = text(limits.isEmpty() ? p.value() : limits, 240, true);
                     return new Spec(text(p.name(), 80, true), value, text(p.unit(), 32, false),
-                            page(p.page()), min, typ, max, text(p.conditions(), 500, false), text(p.variant(), 160, false));
+                            page(p.page()), min, nom, typ, max, text(p.conditions(), 500, false), text(p.variant(), 160, false));
                 }).toList(),
                 sheet.pins().stream().map(p -> {
                     if (p == null) throw invalid();
@@ -141,6 +143,7 @@ class DatasheetController {
                  List<Spec> parameters, List<Pin> pins) {}
     record Spec(String name, String value, String unit, Integer page,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String min,
+                @JsonInclude(JsonInclude.Include.NON_EMPTY) String nom,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String typ,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String max,
                 @JsonInclude(JsonInclude.Include.NON_EMPTY) String conditions,

@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import AutoVision from './AutoVision.vue'
+import VisionOptions from './VisionSettings.vue'
+import type { VisionPlan, VisionSettings } from './visionService'
+import { choosePages } from './visionPages'
 import VisionReview from './VisionReview.vue'
 import { limits } from './vision'
 import { csrfHeaders } from './auth'
@@ -11,6 +15,14 @@ const Reader = defineAsyncComponent(() => import('./ManualPdfReader.vue'))
 const props = defineProps<{ target?: { id: string; name: string; model: string; packageType: string } }>()
 const emit = defineEmits<{ close: []; saved: [id: string] }>()
 const sheet = ref<Sheet>()
+const settings = ref<VisionSettings | null>()
+const plan = ref<VisionPlan>()
+const autoBusy = ref(false)
+
+function updateDraft(result: Pick<Sheet, 'pins' | 'parameters'>) {
+  if (sheet.value) Object.assign(sheet.value, result)
+  checked.value = false
+}
 const repeated = computed(() => {
   const numbers = sheet.value?.pins.map(p => p.number.trim() && [p.packageType, p.number].filter(Boolean).join(' · ').trim().toUpperCase()).filter(Boolean) ?? []
   return [...new Set(numbers.filter((n, i) => numbers.indexOf(n) !== i))]
@@ -57,7 +69,7 @@ function retry() {
 }
 
 async function select(selected?: File) {
-  if (!selected || parsing.value || saving.value) return
+  if (!selected || parsing.value || saving.value || autoBusy.value || settings.value === undefined) return
   file = selected
   prompt.value = ''
   answer.value = ''
@@ -65,6 +77,7 @@ async function select(selected?: File) {
   checked.value = false
   preview.value = false
   URL.revokeObjectURL(url.value)
+  plan.value = undefined
   sheet.value = undefined
   parsing.value = true
   scanNote.value = ''
@@ -82,7 +95,12 @@ async function select(selected?: File) {
     source = lines
     const draft = extract(lines)
     status.value = '正在检查本机 AI…'
-    if (lines.length) {
+    if (settings.value?.enabled) {
+      plan.value = { settings: settings.value, language: scan.value.language,
+        pages: choosePages(lines, settings.value.pageLimit, scan.value.from || 1, scan.value.to || 100000) }
+      status.value = '已生成本机草稿，自动识别页码 ' + plan.value.pages.join('、')
+      autoBusy.value = true
+    } else if (lines.length) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
       status.value = await assist(draft, lines, signal).catch(() => '本机 AI 未能完成，已用文本规则提取')
     } else status.value = '未找到文字层，请打开原件对照手工录入'
@@ -101,7 +119,7 @@ async function select(selected?: File) {
 }
 
 async function save() {
-  if (!checked.value || !sheet.value || saving.value) return
+  if (!checked.value || !sheet.value || saving.value || autoBusy.value) return
   for (const spec of sheet.value.parameters) {
     if (spec.min !== undefined) {
       spec.value = limits(spec)
@@ -139,10 +157,11 @@ async function save() {
   <div class="sheet">
     <header><h3>从数据手册录入</h3><button :disabled="saving" @click="emit('close')">取消</button></header>
     <p v-if="target">关联至 {{ target.name }} · {{ target.model }} {{ target.packageType }}，保留原档案与库存。</p>
-    <p v-else>确认后才上传原件并新建零库存元件。若已建档，请从该元件的「关联数据手册」进入。</p>
+    <p v-else>确认后才保存完整原件并新建零库存元件。若已建档，请从该元件的「关联数据手册」进入。</p>
+    <VisionOptions :disabled="parsing || saving || autoBusy" @ready="value => settings = value" />
     <details>
       <summary>扫描识别 · {{ scan.mode === 'auto' ? '自动' : scan.mode === 'force' ? '强制 OCR' : '仅文字层' }}</summary>
-      <fieldset :disabled="parsing || saving">
+      <fieldset :disabled="parsing || saving || autoBusy || settings === undefined">
         <label>识别模式
           <select v-model="scan.mode">
             <option value="auto">自动识别文字稀少的页面</option>
@@ -168,15 +187,17 @@ async function save() {
       </fieldset>
     </details>
     <label>选择 PDF · 最大 10 MB
-      <input type="file" accept="application/pdf,.pdf" :disabled="parsing || saving"
+      <input type="file" accept="application/pdf,.pdf" :disabled="parsing || saving || autoBusy || settings === undefined"
         @change="event => select((event.target as HTMLInputElement).files?.[0])">
     </label>
     <p role="status">{{ status }}</p>
     <p v-if="scanNote" class="warn">{{ scanNote }}</p>
     <button v-if="sheet && !preview" @click="preview = true">对照 PDF 原件</button>
     <Reader v-if="preview" :url="url" :name="title" @close="preview = false" />
+    <AutoVision v-if="sheet && plan" :file="file" :sheet="sheet" :plan="plan" :disabled="saving"
+      @busy="value => autoBusy = value" @update="updateDraft" />
     <VisionReview v-if="sheet" :file="file" :sheet="sheet" :language="scan.language" :first="scan.from || 1"
-      :disabled="saving" @update="result => { Object.assign(sheet!, result); checked = false }" />
+      :disabled="saving" @update="updateDraft" />
     <details v-if="sheet && source.length" @toggle="event => {
       if ((event.target as HTMLDetailsElement).open) prompt = instructions(source)
     }">
@@ -208,6 +229,7 @@ async function save() {
           <template v-if="p.min !== undefined">
             <div class="columns">
               <label>最小值<input v-model="p.min" maxlength="64"></label>
+              <label>标称值<input v-model="p.nom" maxlength="64"></label>
               <label>典型值<input v-model="p.typ" maxlength="64"></label>
               <label>最大值<input v-model="p.max" maxlength="64"></label>
             </div>
@@ -248,7 +270,7 @@ async function save() {
       <label class="check"><input v-model="checked" type="checkbox" required :disabled="saving">
         我已核对型号、封装、参数条件和引脚，确认保存这些内容及原件
       </label>
-      <button :disabled="!checked || saving">{{ saving ? '正在保存…' : '确认入库' }}</button>
+      <button :disabled="!checked || saving || autoBusy">{{ saving ? '正在保存…' : '确认入库' }}</button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
   </div>
@@ -270,7 +292,7 @@ strong { color: #205857; border-bottom: 1px solid #ccdce6; padding: .6rem 0; }
 .pin { grid-template-columns: 1fr 1.5fr 3fr auto; }
 label, input { min-width: 0; }
 .columns, .wide { grid-column: 1 / -1; }
-.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(6.5rem, 100%), 1fr)); gap: .5rem; }
 .wide textarea { min-width: 0; font: inherit; }
 small { grid-column: 1 / -1; color: #415e78; line-height: 1.5; }
 header button, fieldset button { background: #e2edf5; color: #214b78; }

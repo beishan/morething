@@ -5,6 +5,7 @@ import type { Sheet } from './datasheet'
 import { applyRows, candidates, recognizeImage, visionPrompt, type Candidate, type VisionPage } from './vision'
 
 const props = defineProps<{
+  initial?: { data: VisionPage; rows: Candidate[] }
   file: File; sheet: Sheet; language: ScanOptions['language']; first: number; disabled: boolean
 }>()
 const emit = defineEmits<{ update: [result: Pick<Sheet, 'pins' | 'parameters'>] }>()
@@ -18,6 +19,12 @@ const message = ref('')
 const error = ref('')
 const selected = computed(() => rows.value.filter(row => row.selected).length)
 const controller = new AbortController()
+if (props.initial) {
+  page.value = props.initial.data
+  url.value = URL.createObjectURL(props.initial.data.image)
+  rows.value = props.initial.rows
+  message.value = rows.value.length ? '已与本页 OCR 核对，勾选后才能加入草稿。' : '此页未返回表格行。'
+}
 onBeforeUnmount(() => {
   controller.abort()
   URL.revokeObjectURL(url.value)
@@ -84,10 +91,11 @@ function accept() {
 </script>
 
 <template>
-  <details class="vision">
-    <summary>AI 读原图 · 核对封装与电气参数</summary>
-    <p>一次读取一页。图像保留表头与网格线，OCR 独立识别文字。原件只在本机处理。</p>
-    <form @submit.prevent="read">
+  <details class="vision" :open="!!initial && rows.length > 0">
+    <summary v-if="initial">第 {{ first }} 页 · {{ rows.length }} 条待核对</summary>
+    <summary v-else>AI 读原图 · 核对封装与电气参数</summary>
+    <p v-if="!initial">一次读取一页。图像保留表头与网格线，OCR 独立识别文字。原件只在本机处理。</p>
+    <form v-if="!initial" @submit.prevent="read">
       <label>PDF 页码<input v-model.number="number" type="number" required min="1" max="100000" :disabled="busy || disabled"></label>
       <button :disabled="busy || disabled">读取原图并核对</button>
     </form>
@@ -98,7 +106,7 @@ function accept() {
         <img :src="url" :alt="'第 ' + page.page + ' 页原图，点击放大'">
         放大第 {{ page.page }} 页
       </a>
-      <details :open="!busy && !rows.length">
+      <details v-if="!initial" :open="!busy && !rows.length">
         <summary>交给 Codex 读图</summary>
         <p>确认允许分享后，下载原图并连同指令发给 Codex。指令含本页 OCR 文字。</p>
         <a :href="url" :download="'datasheet-page-' + page.page + '.png'">下载本页 PNG</a>
@@ -119,7 +127,7 @@ function accept() {
             </template>
             <template v-else>
               <strong>{{ item.variant }} {{ item.name }} · {{ item.unit }}</strong>
-              <span class="limits">最小 {{ item.min || '—' }}　典型 {{ item.typ || '—' }}　最大 {{ item.max || '—' }}</span>
+              <span class="limits">最小 {{ item.min || '—' }}　标称 {{ item.nom || '—' }}　典型 {{ item.typ || '—' }}　最大 {{ item.max || '—' }}</span>
               <span>条件 {{ item.conditions || '未注明' }}</span>
             </template>
             <small>OCR　{{ item.source || '未匹配' }}</small>

@@ -1,0 +1,60 @@
+{
+  "ina226-3": [
+    [16,"pin","DGS","1","A1","地址选择"],
+    [15,"pin","DGS","2","A0","地址选择"],
+    [17,"pin","DGS","3","Alert","开漏告警"],
+    [22,"pin","DGS","4","SDA","串行数据"],
+    [21,"pin","DGS","5","SCL","串行时钟"],
+    [24,"pin","DGS","6","VS","供电"],
+    [18,"pin","DGS","7","GND","接地"],
+    [23,"pin","DGS","8","VBUS","总线电压感测"]
+  ],
+  "tmp117-4": [
+    [34,"pin","DRV WSON","1","SCL","时钟"],
+    [33,"pin","DRV WSON","2","GND","地"],
+    [31,"pin","DRV WSON","3","ALERT","温度告警或数据就绪"],
+    [30,"pin","DRV WSON","4","ADD0","地址选择"],
+    [36,"pin","DRV WSON","5","V+","供电"],
+    [35,"pin","DRV WSON","6","SDA","数据"]
+  ],
+  "ads1115-3": [
+    [37,"pin","ADS1115 RUG","1","ADDR","地址"],
+    [42,"pin","ADS1115 RUG","2","ALERT/RDY","告警或就绪"],
+    [44,"pin","ADS1115 RUG","3","GND","地"],
+    [38,"pin","ADS1115 RUG","4","AIN0","模拟通道0"],
+    [39,"pin","ADS1115 RUG","5","AIN1","模拟通道1"],
+    [40,"pin","ADS1115 RUG","6","AIN2","模拟通道2"],
+    [41,"pin","ADS1115 RUG","7","AIN3","模拟通道3"],
+    [-1,"pin","ADS1115 RUG","8","VDD","正电源"]
+  ],
+  "ina226-4": [
+    [36,"spec","VCM","","12","","V","NOM","INA226"],
+    [37,"spec","VS","","3.3","","V","NOM","INA226"],
+    [38,"spec","TA","-40","","125","°C","free air","INA226"]
+  ],
+  "tmp117-5": [
+    [24,"spec","V+","1.8","3.3","5.5","V","TA=-55 to 150°C, NOM","TMP117"],
+    [25,"spec","V+","1.7","","5.5","V","TA=-55 to 70°C","TMP117"],
+    [26,"spec","VIO","0","","5.5","V","SCL SDA ALERT ADD0","TMP117"]
+  ],
+  "ads1115-4": [
+    [28,"spec","Power supply","2","","5.5","V","VDD to GND","ADS1115"],
+    [30,"spec","FSR","±0.256","","±6.144","V","AINP - AINN, ADC scaling (2)","ADS1115"],
+    [33,"spec","Digital input voltage","GND","","5.5","V","","ADS1115"]
+  ],
+  "ina226-5": [
+    [13,"spec","Shunt voltage range","-81.9175","","81.92","mV","TA=25°C VS=3.3V VIN+=12V VSENSE=0mV VBUS=12V","INA226"],
+    [14,"spec","Bus voltage range","0","","36","V","TA=25°C VS=3.3V VIN+=12V VSENSE=0mV VBUS=12V (1)","INA226"],
+    [15,"spec","CMRR","126","140","","dB","0≤VIN+≤36V, TA=25°C VS=3.3V VSENSE=0mV VBUS=12V","INA226"]
+  ],
+  "tmp117-6": [
+    [8,"spec","Temperature accuracy","-0.1","±0.05","0.1","°C","-20 to 50°C, 8 averages, 1Hz, DRV pad unsoldered, VIL≤0.05V+, VIH≥0.95V+","TMP117"],
+    [9,"spec","Temperature accuracy","-0.15","±0.05","0.15","°C","-40 to 70°C, 8 averages, 1Hz, DRV pad unsoldered, VIL≤0.05V+, VIH≥0.95V+","TMP117"],
+    [10,"spec","Temperature accuracy","-0.2","±0.1","0.2","°C","-40 to 100°C, 8 averages, 1Hz, DRV pad unsoldered, VIL≤0.05V+, VIH≥0.95V+","TMP117"]
+  ],
+  "ads1115-5": [
+    [8,"spec","Common mode input impedance","","10","","MΩ","FSR=±6.144V (1), VDD=3.3V, 8SPS, TA=25°C","ADS1115"],
+    [9,"spec","Common mode input impedance","","6","","MΩ","FSR=±4.096V (1) or ±2.048V, VDD=3.3V, 8SPS, TA=25°C","ADS1115"],
+    [11,"spec","Common mode input impedance","","3","","MΩ","FSR=±1.024V, VDD=3.3V, 8SPS, TA=25°C","ADS1115"]
+  ]
+}
