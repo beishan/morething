@@ -53,8 +53,12 @@ export function createReader(language: 'eng' | 'chi_sim' | 'eng+chi_sim', signal
     return instance
   }
 
-  async function recognize(page: PDFPageProxy) {
+  async function recognize(page: PDFPageProxy | HTMLCanvasElement) {
     worker ??= await start()
+    if (page instanceof HTMLCanvasElement) {
+      const { data } = await worker.recognize(page)
+      return data.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    }
     const original = page.getViewport({ scale: 1 })
     const scale = Math.min(3.5, 3000 / Math.max(original.width, original.height))
     const viewport = page.getViewport({ scale })
@@ -82,7 +86,7 @@ export function createReader(language: 'eng' | 'chi_sim' | 'eng+chi_sim', signal
     }
   }
 
-  async function read(page: PDFPageProxy) {
+  async function read(page: PDFPageProxy | HTMLCanvasElement) {
     signal.throwIfAborted()
     let timer: number | undefined
     let cancel: () => void = () => undefined

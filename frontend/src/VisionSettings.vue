@@ -80,7 +80,7 @@ onMounted(() => sync('GET'))
         <legend>当前账户 · 自动识别</legend>
         <label>每次导入最多识别页数（1–10）<input v-model.number="draft.pageLimit" type="number" min="1" max="10" required></label>
         <label class="enable"><input v-model="draft.enabled" type="checkbox">
-          同意选择文件后自动发送选页原图和 OCR 文字，可能产生费用
+          同意选择 PDF 后自动发送选页原图和 OCR 文字，可能产生费用
         </label>
         <div>
           <button>保存设置</button>
@@ -93,7 +93,7 @@ onMounted(() => sync('GET'))
   <p v-if="dirty && standalone" class="notice">更改尚未保存。打开导入页将沿用已保存的账户设置。</p>
   <p v-else-if="dirty" class="notice">更改尚未保存，本次选择文件仅在本机处理。</p>
   <p v-else-if="!standalone && saved?.enabled" class="notice">
-    选择文件后会向 {{ saved.destination }} 发送最多 {{ saved.pageLimit }} 页，模型 {{ saved.model }}。可先限定扫描页码。确认前不保存档案。
+    图片需单独确认。选择 PDF 后会向 {{ saved.destination }} 发送最多 {{ saved.pageLimit }} 页，模型 {{ saved.model }}。可先限定扫描页码。确认前不保存档案。
   </p>
 </template>
 

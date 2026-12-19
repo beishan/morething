@@ -16,7 +16,6 @@ import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
 
-import static com.morething.file.AttachmentStorage.Collection.TECHNICAL_RESOURCE;
 import static com.morething.inventory.InventoryController.*;
 
 @RestController
@@ -72,13 +71,12 @@ class DatasheetController {
         String json = mapper.writeValueAsString(sheet);
         try {
             // Keep commit inside the storage callback so rollback also removes the file.
-            return storage.store(TECHNICAL_RESOURCE, file, stored -> {
-                if (!"application/pdf".equals(stored.mediaType())) {
-                    throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
-                }
+            return storage.storeSource(file, stored -> {
                 return transaction.execute(status -> {
-                    if (draft.componentId() == null) archive.checkNew(owner, sheet.model(), draft.allowDuplicate());
-                    long component = component(owner, draft.componentId(), name, sheet);
+                    if (draft.componentId() == null && !sheet.model().isEmpty()) {
+                        archive.checkNew(owner, sheet.model(), draft.allowDuplicate());
+                    }
+                    long component = component(owner, draft, name, sheet);
                     var base = draft.merge() == null ? null : archive.state(owner, component);
                     long resource = jdbc.queryForObject("""
                             INSERT INTO technical_resource (owner_id, title, kind, model, content, datasheet, import_key, reference_only)
@@ -102,7 +100,8 @@ class DatasheetController {
         }
     }
 
-    private long component(long owner, Long id, String name, Sheet sheet) {
+    private long component(long owner, Draft draft, String name, Sheet sheet) {
+        Long id = draft.componentId();
         if (id != null) {
             return jdbc.query("SELECT id FROM component WHERE owner_id = ? AND id = ? FOR UPDATE",
                     (row, index) -> row.getLong(1), owner, id).stream().findFirst()
@@ -111,15 +110,16 @@ class DatasheetController {
         List<Parameter> parameters = sheet.parameters().stream()
                 .map(p -> new Parameter(p.name(), p.value(), p.unit())).toList();
         return jdbc.queryForObject("""
-                INSERT INTO component (owner_id, name, model, package_type, parameters)
-                VALUES (?, ?, ?, ?, ?::jsonb) RETURNING id
-                """, Long.class, owner, name, sheet.model(), sheet.packageType(), encode(parameters));
+                INSERT INTO component (owner_id, name, model, package_type, parameters, manufacturer, category, specification)
+                VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?) RETURNING id
+                """, Long.class, owner, name, sheet.model(), sheet.packageType(), encode(parameters),
+                text(draft.manufacturer(), 160, false), text(draft.category(), 80, false), text(draft.specification(), 4000, false));
     }
 
     static Sheet validate(Sheet sheet) {
         if (sheet == null || sheet.parameters() == null || sheet.pins() == null
                 || sheet.parameters().size() > 40 || sheet.pins().size() > 256) throw invalid();
-        return new Sheet(text(sheet.model(), 160, true), page(sheet.modelPage()),
+        return new Sheet(text(sheet.model(), 160, false), page(sheet.modelPage()),
                 text(sheet.packageType(), 80, false), page(sheet.packagePage()),
                 sheet.parameters().stream().map(p -> {
                     if (p == null) throw invalid();
@@ -169,7 +169,8 @@ class DatasheetController {
     }
 
     record Draft(boolean confirmed, UUID requestKey, Long componentId, String name, String title, Sheet sheet,
-                 boolean allowDuplicate, DatasheetArchive.Selection merge) {}
+                 boolean allowDuplicate, DatasheetArchive.Selection merge,
+                 String manufacturer, String category, String specification) {}
     record Sheet(String model, Integer modelPage, String packageType, Integer packagePage,
                  List<Spec> parameters, List<Pin> pins) {}
     record Spec(String name, String value, String unit, Integer page,

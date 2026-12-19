@@ -32,8 +32,11 @@ watch([model, retry], ([value], _, cleanup) => {
   before.value = null
   failed.value = false
   mode.value = ''
-  loading.value = !!value
-  if (!value) return
+  loading.value = !!value || !!props.targetId
+  if (!loading.value) {
+    mode.value = 'create'
+    return
+  }
   const timer = setTimeout(async () => {
     try {
       if (props.targetId) selected.value = props.targetId
@@ -73,8 +76,8 @@ async function more() {
 
 watch(selected, async (id, _, cleanup) => {
   base.value = undefined
-  mode.value = ''
   if (!id) return
+  mode.value = ''
   const controller = new AbortController()
   cleanup(() => controller.abort())
   try {
@@ -99,7 +102,7 @@ const invalid = computed(() => base.value ? validateSelection(base.value.sheet, 
 const visible = computed(() => changes.value.map((row, i) => ({ ...row, i })).filter(c =>
   filter.value === '全部' || (filter.value === '差异' ? c.status !== '相同' : c.status === filter.value)))
 const decision = computed<Decision | null>(() => {
-  if (loading.value || failed.value || !model.value) return null
+  if (loading.value || failed.value) return null
   if (mode.value === 'create' && !props.targetId) return { allowDuplicate: !!matches.value.length }
   if (!base.value || base.value.component.id !== selected.value) return null
   const componentId = selected.value
@@ -119,7 +122,7 @@ defineExpose({ refresh: () => retry.value++, show: () => panel.value?.scrollInto
 <template>
   <fieldset ref="panel" class="merge" :disabled="disabled">
     <legend>档案对比与入库方式</legend>
-    <p v-if="!model">填写型号后自动检查已有档案。</p>
+    <p v-if="!model && !targetId" class="warn">未提供型号，无法自动查重。将新建无型号档案。如需更新，请从已有元件详情导入。</p>
     <p v-else-if="failed" role="alert">档案读取失败。<button type="button" @click="retry++">重新检查</button></p>
     <p v-else-if="loading || (selected && !base)" role="status">正在核对已有档案…</p>
     <p v-else-if="!selected">没有同型号档案，确认后新建零库存元件。</p>
@@ -136,10 +139,10 @@ defineExpose({ refresh: () => retry.value++, show: () => panel.value?.scrollInto
       <p v-if="!compatible" role="alert">型号或封装不同。核对并修正草稿后才可合并。</p>
       <div class="options">
         <label><input v-model="mode" type="radio" value="merge" :disabled="!compatible">合并选中项</label>
-        <label><input v-model="mode" type="radio" value="link">仅关联手册</label>
+        <label><input v-model="mode" type="radio" value="link">仅关联原件</label>
         <label v-if="!targetId"><input v-model="mode" type="radio" value="create">另建零库存档案</label>
       </div>
-      <p>原件与完整手册快照独立保存。合并只更新勾选项，未选和缺失的行沿用旧值。多条旧记录匹配时禁止覆盖。</p>
+      <p>原件与完整资料快照独立保存。合并只更新勾选项，未选和缺失的行沿用旧值。多条旧记录匹配时禁止覆盖。</p>
       <div class="options">
         <label>显示<select v-model="filter">
           <option v-for="f in ['差异','全部','新增','变更','保留','相同','多条匹配']" :key="f">{{ f }}</option>
@@ -149,7 +152,7 @@ defineExpose({ refresh: () => retry.value++, show: () => panel.value?.scrollInto
       <small v-if="changes.some(c => c.reason && c.status === '相同')">
         有 {{ changes.filter(c => c.reason && c.status === '相同').length }} 行经同义词或换算比对后相同，切换到「相同」可查看。
       </small>
-      <div class="grid heading"><span>项目</span><span>已有档案</span><span>手册草稿</span></div>
+      <div class="grid heading"><span>项目</span><span>已有档案</span><span>资料草稿</span></div>
       <div class="diffs" tabindex="0" aria-label="档案差异">
         <label v-for="c in visible" :key="c.i" class="grid" :class="{ picked: mode === 'merge' && picks.includes(c.i) }">
           <span><b :data-status="c.status">{{ c.status }}</b> {{ c.title }}</span>
@@ -190,6 +193,6 @@ small { color: #425c74; }
   .grid { grid-template-columns: minmax(0,1fr); gap: .3rem; }
   .heading { display: none; }
   .old::before { content: '原档案　'; }
-  .new::before { content: '新手册　'; }
+  .new::before { content: '新资料　'; }
 }
 </style>

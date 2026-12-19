@@ -28,11 +28,11 @@ export async function visionSettings(method: 'GET' | 'PUT' | 'DELETE', value?: V
   return response.json()
 }
 
-export async function predict(settings: VisionSettings, input: VisionPage, ordinal: number, signal: AbortSignal) {
+async function requestVision(settings: VisionSettings, input: VisionPage, ordinal: number, signal: AbortSignal, product: boolean) {
   if (!settings.enabled || !settings.revision || ordinal > settings.pageLimit) throw new Error('未启用或超出页数上限')
   const form = new FormData()
   form.append('image', input.image, 'page.png')
-  form.append('input', new Blob([JSON.stringify({ revision: settings.revision, ordinal,
+  form.append('input', new Blob([JSON.stringify({ revision: settings.revision, ordinal, product,
     page: input.page, lines: input.lines })], { type: 'application/json' }))
   const headers = await csrfHeaders()
   const response = await fetch('/api/v1/vision/page', {
@@ -42,6 +42,15 @@ export async function predict(settings: VisionSettings, input: VisionPage, ordin
   if (response.status === 429) throw new Error('接口繁忙，请稍后重试')
   if (!response.ok) throw new Error('接口请求失败，请检查服务配置或图片大小')
   const { result } = await response.json()
+  return result as string
+}
+
+export function predictProduct(settings: VisionSettings, input: VisionPage, signal: AbortSignal) {
+  return requestVision(settings, input, 1, signal, true)
+}
+
+export async function predict(settings: VisionSettings, input: VisionPage, ordinal: number, signal: AbortSignal) {
+  const result = await requestVision(settings, input, ordinal, signal, false)
   try {
     return candidates(result, input)
   } catch {

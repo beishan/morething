@@ -45,7 +45,7 @@ function received(quantity: number) {
     <div v-show="active === 'profile'">
       <div class="actions">
         <button @click="emit('edit')">编辑档案</button>
-        <button @click="emit('link')">关联数据手册</button>
+        <button @click="emit('link')">导入资料与更新</button>
       </div>
       <dl>
         <div v-for="(value, label) in { 厂商: item.manufacturer, 封装: item.packageType, 分类: item.category, 收纳位置: item.storageLocation }" :key="label">

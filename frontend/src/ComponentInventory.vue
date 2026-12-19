@@ -17,7 +17,7 @@ const items = ref<Item[]>([])
 const detailId = ref<string | null>(null)
 const visited = ref(new Set<string>())
 const settings = ref(false)
-const listing = computed(() => !props.entryId && !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
+const listing = computed(() => !props.entryId && !adding.value && !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
 
 function syncItem(item: Item) {
   const existing = items.value.find(row => row.id === item.id)
@@ -36,6 +36,8 @@ function inspect(id: string) {
   window.scrollTo(0, 0)
 }
 
+const adding = ref(false)
+const importBusy = ref(false)
 const importing = ref<Item | 'new' | null>(null)
 const imported = ref('')
 const resourceRevision = ref(0)
@@ -44,7 +46,9 @@ function afterImport(id: string) {
   detailId.value = null
   const fromNew = importing.value === 'new'
   importing.value = null
-  imported.value = '手册已保存至元件 #' + id + '，可在「相关技术资料」中查看原件'
+  adding.value = false
+  importBusy.value = false
+  imported.value = '原件已保存至元件 #' + id + '，可在「技术资料」中查看'
   resourceRevision.value++
   if (fromNew) {
     keyword.value = ''
@@ -107,18 +111,19 @@ function search() {
 
 onMounted(() => void load())
 
-function edit(item?: Item) {
-  selected.value = item ?? null
-  creating.value = !item
-  form.value = item ? { name: item.name, model: item.model, category: item.category,
+function edit(item: Item) {
+  selected.value = item
+  form.value = { name: item.name, model: item.model, category: item.category,
     manufacturer: item.manufacturer, packageType: item.packageType, parameters: item.parameters.map(p => ({ ...p })),
-    specification: item.specification, storageLocation: item.storageLocation, minimumQuantity: item.minimumQuantity } : blank()
+    specification: item.specification, storageLocation: item.storageLocation, minimumQuantity: item.minimumQuantity }
 }
 
 function closeForm() {
   error.value = ''
   selected.value = null
   creating.value = false
+  if (adding.value) importing.value = null
+  adding.value = false
 }
 
 async function save() {
@@ -165,8 +170,7 @@ async function save() {
   <section>
     <ModuleHeading icon="stock" title="元器件与库存" subtitle="元件档案、库存流水与采购记录">
       <template v-if="listing">
-        <button class="secondary" :disabled="busy" @click="imported = ''; importing = 'new'">从 PDF 录入</button>
-        <button :disabled="busy" @click="edit()"><Glyph name="plus"/>添加元器件</button>
+        <button :disabled="busy" @click="imported = ''; form = blank(); adding = true; importing = 'new'"><Glyph name="plus"/>添加元器件</button>
       </template>
     </ModuleHeading>
     <p v-if="error" role="alert">{{ error }}
@@ -180,9 +184,13 @@ async function save() {
       <ComponentAccess />
       <VisionSettings standalone :disabled="busy" />
     </div>
-    <div v-if="importing" class="surface">
+    <div v-if="adding" class="switches" role="group" aria-label="添加方式">
+      <button :disabled="busy || importBusy" :aria-pressed="!creating" @click="creating = false">从原始资料整理</button>
+      <button :disabled="busy || importBusy" :aria-pressed="creating" @click="creating = true">手工录入</button>
+    </div>
+    <div v-if="importing" v-show="!creating" class="surface">
       <DatasheetImport :target="importing === 'new' ? undefined : importing"
-        @close="importing = null" @saved="afterImport" />
+        @busy="value => importBusy = value" @close="importing = null; adding = false; importBusy = false" @saved="afterImport" />
     </div>
     <form class="profile" v-if="creating || selected" @submit.prevent="save">
       <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>

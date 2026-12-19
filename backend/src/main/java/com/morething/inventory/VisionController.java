@@ -97,11 +97,11 @@ class VisionController {
                 || input.lines().stream().mapToInt(String::length).sum() > 60000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return new Prediction(client.recognize(owner, settings.model(), input.page(), input.lines(), image));
+        return new Prediction(client.recognize(owner, settings.model(), input.page(), input.lines(), image, input.product()));
     }
 
     record Settings(String destination, List<String> models, String model, int pageLimit, boolean enabled, UUID revision) {}
     record Preference(String destination, String model, int pageLimit, boolean enabled) {}
-    record Page(UUID revision, int page, int ordinal, List<String> lines) {}
+    record Page(UUID revision, int page, int ordinal, List<String> lines, boolean product) {}
     record Prediction(String result) {}
 }

@@ -13,6 +13,8 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,13 +35,38 @@ public class AttachmentStorage {
     }
 
     public <T> T store(Collection collection, MultipartFile file, Function<Stored, T> register) throws IOException {
+        return store(collection, file, false, register);
+    }
+
+    public <T> T storeSource(MultipartFile file, Function<Stored, T> register) throws IOException {
+        return store(Collection.TECHNICAL_RESOURCE, file, true, register);
+    }
+
+    private <T> T store(Collection collection, MultipartFile file, boolean source, Function<Stored, T> register) throws IOException {
         if (file.isEmpty() || file.getSize() > MAX_SIZE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         String name = safeName(file.getOriginalFilename());
         String mediaType;
-        try (var input = file.getInputStream()) {
-            mediaType = identify(input.readNBytes(12), name, collection);
+        if (source && name.toLowerCase(Locale.ROOT).matches(".*\\.(txt|md|json)")) {
+            if (file.getSize() > 200_000) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+            try {
+                var content = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.getBytes()));
+                if (content.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\t' && c != '\r')) {
+                    throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+                }
+            } catch (CharacterCodingException invalid) {
+                throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+            }
+            // Never render user-provided markup or JSON in the application origin.
+            mediaType = "application/octet-stream";
+        } else {
+            try (var input = file.getInputStream()) {
+                mediaType = identify(input.readNBytes(12), name, collection);
+            }
+            if (source && mediaType.equals("application/octet-stream")) {
+                throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+            }
         }
 
         UUID key = UUID.randomUUID();

@@ -1,5 +1,6 @@
 // node --experimental-strip-types frontend/scripts/test-datasheet.mjs
 import assert from 'node:assert/strict'
+import { organize, parseProduct } from '../src/product.ts'
 import { assist, extract, mergeCandidates } from '../src/datasheet.ts'
 
 const lines = [
@@ -54,4 +55,24 @@ assert.deepEqual(tables.parameters.map(p => [p.value, p.unit]),
 assert.equal(extract([{ page: 3, text: 'Pin Functions' },
   { page: 4, text: '5 Recommended Operating Conditions' }]).pins.length, 0)
 
-console.log('Datasheet extraction, pin tables and simulated AI checks passed')
+const products = text => {
+  const input = [{ text, page: 1 }]
+  return organize(input, extract(input), true)
+}
+const lcd = products('名称：彩色显示屏，型号：LCD-28，屏幕尺寸：2.8 英寸，分辨率：240×320，接口：SPI，驱动芯片：ILI9341，工作电压：3.3 V')
+assert.equal(lcd.name, '彩色显示屏')
+assert.equal(lcd.sheet.model, 'LCD-28')
+assert.deepEqual(lcd.sheet.parameters.map(p => [p.name, p.value, p.unit]), [
+  ['屏幕尺寸', '2.8', '英寸'], ['分辨率', '240 × 320', ''], ['接口', 'SPI', ''],
+  ['驱动芯片', 'ILI9341', ''], ['工作电压', '3.3', 'V'],
+])
+const driver = products('驱动芯片型号：ST7789')
+assert.equal(driver.sheet.model, '')
+assert.equal(driver.sheet.parameters[0].value, 'ST7789')
+const imported = parseProduct('```json\n{"name":"屏幕","componentId":3,"stock":99,"confirmed":true}\n```')
+assert.equal(imported.name, '屏幕')
+for (const key of ['componentId', 'stock', 'confirmed']) assert.equal(key in imported, false)
+for (const bad of ['{', '[]', '{}', '{"parameters":[{"value":3}]}', JSON.stringify({ pins: Array(257).fill({}) })]) {
+  assert.throws(() => parseProduct(bad))
+}
+console.log('Datasheet, product draft, pin tables and simulated AI checks passed')
