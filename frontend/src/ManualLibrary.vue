@@ -81,7 +81,7 @@ async function save() {
 
 <template>
   <section>
-    <details @toggle="openLibrary">
+    <details open @toggle="openLibrary">
       <summary><h2>商品与说明书</h2></summary>
       <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="load()">重新读取</button></p>
       <p v-if="busy && !loaded" role="status">正在读取商品</p>

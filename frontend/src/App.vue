@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import Glyph from './Glyph.vue'
+import StackArt from './StackArt.vue'
 import IdeaInbox from './IdeaInbox.vue'
 import ProjectList from './ProjectList.vue'
 import MyTasks from './MyTasks.vue'
@@ -12,7 +14,20 @@ const tasksRevision = ref(0)
 const ideasRevision = ref(0)
 const projectRefresh = ref(0)
 const account = ref<Account | null>(null)
-const resourcesOpened = ref(false)
+const pages = {
+  ideas: '灵感收集箱', tasks: '我的待办', projects: '我的项目',
+  manuals: '商品与说明书', stock: '元器件与库存', resources: '技术资料库',
+}
+type Page = keyof typeof pages
+const active = ref<Page>('ideas')
+const visited = ref(new Set<Page>(['ideas']))
+const visible = ref(false)
+
+function navigate(page: Page) {
+  visited.value.add(page)
+  active.value = page
+  window.scrollTo(0, 0)
+}
 const accountReady = ref(false)
 const username = ref('')
 const password = ref('')
@@ -40,7 +55,10 @@ async function changeSession(action: 'login' | 'logout') {
     password.value = ''
     accountReady.value = false
     account.value = null
-    resourcesOpened.value = false
+    visible.value = false
+    active.value = 'ideas'
+    visited.value.clear()
+    visited.value.add('ideas')
     await loadAccount()
   } catch (failure) {
     authError.value = failure instanceof Error ? failure.message : '操作失败，请重试'
@@ -76,85 +94,86 @@ onMounted(() => {
 </script>
 
 <template>
-  <main>
-    <h1>MoreThing</h1>
-    <section aria-labelledby="account-title">
-      <h2 id="account-title">{{ account ? '我的账号' : '登录' }}</h2>
-      <p v-if="authError" role="alert">{{ authError }}</p>
-      <button v-if="!accountReady && authError" @click="loadAccount">重新读取</button>
-      <p v-else-if="!accountReady" role="status">正在读取登录状态</p>
-      <template v-else-if="account">
-        <p>{{ account.displayName }}</p>
-        <p>{{ account.timeZone }}</p>
-        <button :disabled="submitting" @click="changeSession('logout')">退出登录</button>
-      </template>
-      <form v-else @submit.prevent="changeSession('login')">
-        <label>账号<input v-model="username" autocomplete="username" required></label>
-        <label>密码<input v-model="password" type="password" autocomplete="current-password" required></label>
-        <button :disabled="submitting" type="submit">登录</button>
-      </form>
-    </section>
-    <IdeaInbox v-if="account" :key="account.id" :revision="ideasRevision" @converted="projectRefresh++" />
-    <MyTasks v-if="account" :key="account.id" :revision="tasksRevision" />
-    <ProjectList v-if="account" @tasks-changed="tasksRevision++"
-      @idea-converted="projectRefresh++" @idea-unassigned="ideasRevision++" :time-zone="account.timeZone" :revision="projectRefresh" :key="account.id" />
-    <ManualLibrary v-if="account" :key="account.id" />
-    <ComponentInventory v-if="account" :key="account.id" />
-    <section v-if="account">
-      <details @toggle="event => { if ((event.target as HTMLDetailsElement).open) resourcesOpened = true }">
-        <summary class="module-summary"><h2>技术资料库</h2></summary>
-        <TechnicalResources v-if="resourcesOpened" :key="account.id" />
-      </details>
-    </section>
-    <section aria-labelledby="health-title">
-      <h2 id="health-title">服务状态</h2>
-      <p role="status">{{ status }}</p>
-      <button :disabled="checking" @click="checkConnection">重新检查</button>
-    </section>
-  </main>
-</template>
+  <div :class="account ? 'workspace' : 'entrance'">
+    <header class="flex items-center justify-between gap-3">
+      <h1 class="flex items-center gap-2">
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="#275cff" d="M18 1 35 10 18 19 1 10Z"/>
+          <path stroke="#275cff" stroke-width="4" fill="none" d="M2 17 18 26 34 17M2 24 18 33 34 24"/>
+        </svg>
+        MoreThing
+      </h1>
+      <button class="health flex items-center gap-2" :disabled="checking" @click="checkConnection"
+        title="重新检查服务状态" :aria-label="status + '，重新检查'">
+        <span class="dot" :class="{ online: status === '后端与数据库已就绪' }"></span>
+        <span role="status">{{ status }}</span>
+        <Glyph name="refresh" :class="{ 'animate-spin': checking }"/>
+      </button>
+    </header>
 
-<style>
-body {
-  margin: 0;
-  background: #f3f6fa;
-  color: #172435;
-  font: 1rem system-ui, sans-serif;
-}
-main {
-  max-width: 44rem;
-  margin: 4rem auto;
-  padding: 0 1.25rem;
-}
-section {
-  background: white;
-  border: 1px solid #d5dfea;
-  border-radius: 1rem;
-  padding: 1.5rem;
-}
-section + section { margin-top: 1rem; }
-h2 { margin-top: 0; }
-.module-summary { cursor: pointer; }
-.module-summary h2 { display: inline; }
-form, label { display: grid; gap: .5rem; }
-form { gap: 1rem; }
-form button { justify-self: start; }
-input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: .65rem;
-  border: 1px solid #aebdcd;
-  border-radius: .4rem;
-  font: inherit;
-}
-button {
-  padding: .65rem 1rem;
-  border: 0;
-  border-radius: .4rem;
-  background: #214b78;
-  color: white;
-  font: inherit;
-  cursor: pointer;
-}
-button:disabled { opacity: .65; cursor: wait; }
-</style>
+    <main v-if="!account" class="gate">
+      <StackArt />
+      <section class="card bg-base-100 login">
+        <h2>欢迎回来</h2>
+        <p class="subtitle">登录你的 MoreThing 个人工作台</p>
+        <p v-if="authError" role="alert">{{ authError }}</p>
+        <button v-if="!accountReady && authError" class="btn btn-primary" @click="loadAccount">重新读取</button>
+        <p v-else-if="!accountReady" role="status">正在读取登录状态</p>
+        <form v-else @submit.prevent="changeSession('login')">
+          <label for="username">账号</label>
+          <div class="input w-full">
+            <Glyph name="user"/>
+            <input id="username" v-model="username" autocomplete="username" placeholder="请输入账号" required>
+          </div>
+          <label for="password">密码</label>
+          <div class="input w-full">
+            <Glyph name="lock"/>
+            <input id="password" v-model="password" :type="visible ? 'text' : 'password'"
+              autocomplete="current-password" placeholder="请输入密码" required>
+            <button type="button" class="p-2" :aria-label="visible ? '隐藏密码' : '显示密码'" @click="visible = !visible">
+              <Glyph :name="visible ? 'hide' : 'eye'"/>
+            </button>
+          </div>
+          <button class="btn btn-primary w-full" :disabled="submitting" type="submit">
+            {{ submitting ? '登录中…' : '登录' }} <Glyph name="arrow"/>
+          </button>
+        </form>
+      </section>
+    </main>
+
+    <template v-else>
+      <aside>
+        <nav aria-label="工作台">
+          <template v-for="(label, page) in pages" :key="page">
+            <h2 v-if="page === 'ideas' || page === 'manuals'">{{ page === 'ideas' ? '工作台' : '资料与库存' }}</h2>
+            <button class="btn btn-ghost" :aria-current="active === page ? 'page' : undefined" @click="navigate(page)">
+              <Glyph :name="page"/>{{ label }}
+            </button>
+          </template>
+        </nav>
+        <div class="profile flex items-center gap-3">
+          <div class="min-w-0 grow">
+            <strong class="block truncate">{{ account.displayName }}</strong>
+            <small>{{ account.timeZone }}</small>
+          </div>
+          <button class="btn btn-ghost btn-square" aria-label="退出登录" title="退出登录" :disabled="submitting" @click="changeSession('logout')">
+            <Glyph name="exit"/>
+          </button>
+        </div>
+      </aside>
+      <main :key="account.id" class="content">
+        <p v-if="authError" role="alert">{{ authError }}</p>
+        <IdeaInbox v-show="active === 'ideas'" :revision="ideasRevision" @converted="projectRefresh++" />
+        <MyTasks v-if="visited.has('tasks')" v-show="active === 'tasks'" :revision="tasksRevision" />
+        <ProjectList v-if="visited.has('projects')" v-show="active === 'projects'" @tasks-changed="tasksRevision++"
+          @idea-converted="projectRefresh++" @idea-unassigned="ideasRevision++" :time-zone="account.timeZone" :revision="projectRefresh" />
+        <ManualLibrary v-if="visited.has('manuals')" v-show="active === 'manuals'" />
+        <ComponentInventory v-if="visited.has('stock')" v-show="active === 'stock'" />
+        <section v-if="visited.has('resources')" v-show="active === 'resources'">
+          <h2>技术资料库</h2>
+          <TechnicalResources />
+        </section>
+      </main>
+    </template>
+  </div>
+</template>
