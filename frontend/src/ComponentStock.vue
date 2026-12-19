@@ -18,6 +18,7 @@ interface Movement {
   createdAt: string
 }
 
+const composing = ref(false)
 const history = ref<Movement[]>([])
 const kind = ref<Kind>('RECEIPT')
 const expectedBalance = ref<number | null>(null)
@@ -93,6 +94,7 @@ function save() {
     emit('stockChanged', result.quantity)
     amount.value = ''
     note.value = ''
+    composing.value = false
     const latest = await load()
     if (counting) expectedBalance.value = latest ?? result.quantity
   })
@@ -103,7 +105,8 @@ watch(() => props.revision, () => void run(() => load()), { immediate: true })
 
 <template>
   <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="refresh">刷新流水</button></p>
-  <form @submit.prevent="save">
+  <button :disabled="busy" @click="composing = !composing">{{ composing ? '返回流水' : '出入库与盘点' }}</button>
+  <form v-if="composing" class="entry-form" @submit.prevent="save">
     <label>库存变动
       <select v-model="kind" :disabled="busy" @change="selectKind">
         <option v-for="(label, value) in types" :key="value" :value="value">{{ label }}</option>
@@ -117,8 +120,8 @@ watch(() => props.revision, () => void run(() => load()), { immediate: true })
     <label>备注<input v-model="note" maxlength="1000" :disabled="busy"></label>
     <button type="submit" :disabled="busy || amount === '' || (kind === 'COUNT' && expectedBalance === null)">{{ kind === 'COUNT' ? '确认盘点' : '登记变动' }}</button>
   </form>
-  <p v-if="!history.length && !busy">暂无库存流水</p>
-  <ol v-if="history.length">
+  <p v-if="!composing && !history.length && !busy">暂无库存流水</p>
+  <ol v-if="!composing && history.length">
     <li v-for="entry in history" :key="entry.id">
       <strong>{{ types[entry.kind] }} {{ entry.quantity }}</strong>
       <template v-if="entry.kind === 'COUNT' && entry.balanceBefore !== null">
@@ -129,7 +132,7 @@ watch(() => props.revision, () => void run(() => load()), { immediate: true })
       <p v-if="entry.note">{{ entry.note }}</p>
     </li>
   </ol>
-  <button v-if="more" :disabled="busy" @click="run(() => load(true))">更多流水</button>
+  <button v-if="more && !composing" :disabled="busy" @click="run(() => load(true))">更多流水</button>
 </template>
 
 <style scoped>

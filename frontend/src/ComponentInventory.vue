@@ -1,36 +1,33 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import VisionSettings from './VisionSettings.vue'
-import ArchiveHistory from './ArchiveHistory.vue'
 import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
-import ComponentStock from './ComponentStock.vue'
-import ComponentPurchases from './ComponentPurchases.vue'
-import TechnicalResources from './TechnicalResources.vue'
+import ModuleHeading from './ModuleHeading.vue'
+import ComponentDetail from './ComponentDetail.vue'
+import Glyph from './Glyph.vue'
+import type { InventoryProfile as Profile, InventoryItem as Item } from './inventory'
 
-interface Parameter { name: string; value: string; unit: string }
-interface Profile {
-  manufacturer: string; packageType: string; parameters: Parameter[]
-  name: string; model: string; category: string; specification: string; storageLocation: string; minimumQuantity: number | null
-}
-interface Item extends Profile { id: string; quantity: number }
 const path = '/api/v1/components'
 const items = ref<Item[]>([])
-const opened = ref<string[]>([])
-const openedResources = ref<string[]>([])
-const openedPurchases = ref<string[]>([])
-const stockRevisions = ref<Record<string, number>>({})
+const detailId = ref<string | null>(null)
+const visited = ref(new Set<string>())
+const settings = ref(false)
+const listing = computed(() => !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
 
-function updateFromPurchase(item: Item, quantity: number) {
-  item.quantity = quantity
-  stockRevisions.value[item.id] = (stockRevisions.value[item.id] ?? 0) + 1
+function inspect(id: string) {
+  visited.value.add(id)
+  detailId.value = id
+  window.scrollTo(0, 0)
 }
+
 const importing = ref<Item | 'new' | null>(null)
 const imported = ref('')
 const resourceRevision = ref(0)
 
 function afterImport(id: string) {
+  detailId.value = null
   const fromNew = importing.value === 'new'
   importing.value = null
   imported.value = '手册已保存至元件 #' + id + '，可在「相关技术资料」中查看原件'
@@ -73,6 +70,7 @@ async function load(append = false) {
     const page: Item[] = await response.json()
     items.value = [...(append ? items.value : []), ...page.slice(0, pageSize)]
     more.value = page.length > pageSize
+    if (!items.value.some(item => item.id === detailId.value)) detailId.value = null
     ready.value = true
   } catch {
     error.value = '读取元器件失败，请重试'
@@ -86,9 +84,7 @@ function search() {
   void load()
 }
 
-function openLibrary(event: Event) {
-  if ((event.target as HTMLDetailsElement).open && !ready.value) void load()
-}
+onMounted(() => void load())
 
 function edit(item?: Item) {
   selected.value = item ?? null
@@ -99,6 +95,7 @@ function edit(item?: Item) {
 }
 
 function closeForm() {
+  error.value = ''
   selected.value = null
   creating.value = false
 }
@@ -138,119 +135,130 @@ async function save() {
   } finally {
     busy.value = false
   }
-  if (!error.value) await load()
+  if (!error.value && !detailId.value) await load()
 }
 </script>
 
 <template>
   <section>
-    <details open @toggle="openLibrary">
-      <summary><h2>元器件与库存</h2></summary>
-      <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="load()">重新读取</button></p>
-      <p v-if="busy && !ready" role="status">正在读取元器件</p>
-      <template v-if="ready">
-        <form @submit.prevent="search">
-          <label>搜索元件、厂商、封装、参数或位置
-            <input v-model="keyword" maxlength="160" type="search" :disabled="busy || !!importing">
-          </label>
-          <label class="toggle">
-            <input v-model="lowStock" type="checkbox" :disabled="busy || !!importing" @change="search">
-            仅看低库存
-          </label>
-          <button :disabled="busy || !!importing" type="submit">搜索</button>
-        </form>
-        <ComponentAccess />
-        <div v-if="!creating && !selected && !importing" class="actions">
-          <button :disabled="busy" @click="edit()">添加元器件</button>
-          <button :disabled="busy" @click="imported = ''; importing = 'new'">从 PDF 录入</button>
-        </div>
-        <VisionSettings standalone v-if="!creating && !selected && !importing" :disabled="busy" />
-        <p v-if="imported" role="status">{{ imported }}</p>
-        <DatasheetImport v-if="importing === 'new'" @close="importing = null" @saved="afterImport" />
-        <form class="profile" v-if="creating || selected" @submit.prevent="save">
-          <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
-          <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
-          <label>型号<input v-model="form.model" maxlength="160" :disabled="busy"></label>
-          <label>厂商<input v-model="form.manufacturer" maxlength="160" :disabled="busy"></label>
-          <label>封装<input v-model="form.packageType" maxlength="80" placeholder="如 SOT-23" :disabled="busy"></label>
-          <label>分类<input v-model="form.category" maxlength="80" :disabled="busy"></label>
-          <label>收纳位置<input v-model="form.storageLocation" maxlength="160" :disabled="busy"></label>
-          <label>最低库存<input v-model.number="form.minimumQuantity" type="number" min="0" max="2147483647"
-            step="1" placeholder="留空时不提醒" :disabled="busy"></label>
-          <fieldset :disabled="busy">
-            <legend>技术参数</legend>
-            <div v-for="(p, i) in form.parameters" :key="i" class="parameter">
-              <label>参数名<input v-model="p.name" required pattern=".*\S.*" maxlength="80" placeholder="工作电压"></label>
-              <label>数值或描述<input v-model="p.value" required pattern=".*\S.*" maxlength="240" placeholder="2.7–5.5"></label>
-              <label>单位<input v-model="p.unit" maxlength="32" placeholder="V"></label>
-              <button type="button" :aria-label="'移除参数 ' + (i + 1)" @click="form.parameters.splice(i, 1)">移除</button>
-            </div>
-            <button v-if="form.parameters.length < 40" type="button"
-              @click="form.parameters.push({ name: '', value: '', unit: '' })">＋ 添加参数</button>
-          </fieldset>
-          <label class="wide">规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
-          <div class="actions">
-            <button :disabled="busy || !form.name.trim()" type="submit">保存档案</button>
-            <button :disabled="busy" type="button" @click="closeForm">取消</button>
-          </div>
-        </form>
-        <p v-if="!visibleItems.length && !busy">没有符合条件的元器件</p>
-        <article v-for="item in items" v-show="!lowStock || isLow(item)" :key="item.id">
-          <h3>{{ item.name }} <small>库存 {{ item.quantity }}</small></h3>
-          <p v-if="item.minimumQuantity !== null" :class="{ warning: isLow(item) }">
-            {{ isLow(item) ? '低库存 · ' : '' }}最低库存 {{ item.minimumQuantity }}
-          </p>
-          <p v-if="item.manufacturer || item.packageType || item.model || item.category || item.storageLocation">{{ [item.model, item.manufacturer, item.packageType, item.category, item.storageLocation].filter(Boolean).join(' · ') }}</p>
-          <dl v-if="item.parameters.length">
-            <template v-for="(p, i) in item.parameters" :key="i">
-              <dt>{{ p.name }}</dt><dd>{{ p.value }} {{ p.unit }}</dd>
-            </template>
-          </dl>
-          <p v-if="item.specification" class="specification">{{ item.specification }}</p>
-          <div v-if="!importing && !creating && !selected" class="actions">
-            <button :disabled="busy" @click="edit(item)">编辑档案</button>
-            <button :disabled="busy" @click="imported = ''; importing = item">关联数据手册</button>
-          </div>
-          <ArchiveHistory :key="resourceRevision" :id="item.id" />
-          <DatasheetImport v-if="importing === item" :target="item" @close="importing = null" @saved="afterImport" />
-          <details @toggle="event => {
-            if ((event.target as HTMLDetailsElement).open && !opened.includes(item.id)) opened.push(item.id)
-          }">
-            <summary>出入库、盘点与流水</summary>
-            <ComponentStock v-if="opened.includes(item.id)" :component-id="item.id"
-              :revision="stockRevisions[item.id] ?? 0" :quantity="item.quantity" @stock-changed="value => item.quantity = value" />
-          </details>
-          <details @toggle="event => {
-            if ((event.target as HTMLDetailsElement).open && !openedPurchases.includes(item.id)) openedPurchases.push(item.id)
-          }">
-            <summary>采购与到货</summary>
-            <ComponentPurchases v-if="openedPurchases.includes(item.id)" :component-id="item.id"
-              @received="quantity => updateFromPurchase(item, quantity)" />
-          </details>
-          <details @toggle="event => {
-            if ((event.target as HTMLDetailsElement).open && !openedResources.includes(item.id)) openedResources.push(item.id)
-          }">
-            <summary>相关技术资料</summary>
-            <TechnicalResources :key="resourceRevision" v-if="openedResources.includes(item.id)" :component-id="item.id" />
-          </details>
-        </article>
-        <button v-if="more" :disabled="busy" @click="load(true)">加载更多</button>
+    <ModuleHeading icon="stock" title="元器件与库存" subtitle="元件档案、库存流水与采购记录">
+      <template v-if="listing">
+        <button class="secondary" :disabled="busy" @click="imported = ''; importing = 'new'">从 PDF 录入</button>
+        <button :disabled="busy" @click="edit()"><Glyph name="plus"/>添加元器件</button>
       </template>
-    </details>
+    </ModuleHeading>
+    <p v-if="error" role="alert">{{ error }}
+      <button v-if="!creating && !selected" :disabled="busy" @click="load()">重新读取</button>
+    </p>
+    <div v-if="settings" class="surface">
+      <button class="quiet" @click="settings = false">← 返回元件列表</button>
+      <h3>库存设置</h3>
+      <ComponentAccess />
+      <VisionSettings standalone :disabled="busy" />
+    </div>
+    <div v-if="importing" class="surface">
+      <DatasheetImport :target="importing === 'new' ? undefined : importing"
+        @close="importing = null" @saved="afterImport" />
+    </div>
+    <form class="profile" v-if="creating || selected" @submit.prevent="save">
+      <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
+      <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
+      <label>型号<input v-model="form.model" maxlength="160" :disabled="busy"></label>
+      <label>厂商<input v-model="form.manufacturer" maxlength="160" :disabled="busy"></label>
+      <label>封装<input v-model="form.packageType" maxlength="80" placeholder="如 SOT-23" :disabled="busy"></label>
+      <label>分类<input v-model="form.category" maxlength="80" :disabled="busy"></label>
+      <label>收纳位置<input v-model="form.storageLocation" maxlength="160" :disabled="busy"></label>
+      <label>最低库存<input v-model.number="form.minimumQuantity" type="number" min="0" max="2147483647"
+        step="1" placeholder="留空时不提醒" :disabled="busy"></label>
+      <fieldset :disabled="busy">
+        <legend>技术参数</legend>
+        <div v-for="(p, i) in form.parameters" :key="i" class="parameter">
+          <label>参数名<input v-model="p.name" required pattern=".*\S.*" maxlength="80" placeholder="工作电压"></label>
+          <label>数值或描述<input v-model="p.value" required pattern=".*\S.*" maxlength="240" placeholder="2.7–5.5"></label>
+          <label>单位<input v-model="p.unit" maxlength="32" placeholder="V"></label>
+          <button type="button" :aria-label="'移除参数 ' + (i + 1)" @click="form.parameters.splice(i, 1)">移除</button>
+        </div>
+        <button v-if="form.parameters.length < 40" type="button"
+          @click="form.parameters.push({ name: '', value: '', unit: '' })">＋ 添加参数</button>
+      </fieldset>
+      <label class="wide">规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
+      <div class="actions">
+        <button :disabled="busy || !form.name.trim()" type="submit">保存档案</button>
+        <button :disabled="busy" type="button" @click="closeForm">取消</button>
+      </div>
+    </form>
+
+    <div v-if="listing" class="surface catalog">
+      <form class="lookup" @submit.prevent="search">
+        <input v-model="keyword" maxlength="160" type="search" :disabled="busy"
+          aria-label="搜索元器件" placeholder="搜索元件、型号或位置" title="搜索名称、型号、厂商、封装、参数或位置">
+        <button :disabled="busy" type="submit">搜索</button>
+      </form>
+      <div class="catalog-tools">
+        <div class="switches" role="group" aria-label="库存筛选">
+          <button :aria-pressed="!lowStock" :disabled="busy" @click="lowStock = false; search()">全部元件</button>
+          <button :aria-pressed="lowStock" :disabled="busy" @click="lowStock = true; search()">仅看低库存</button>
+        </div>
+        <button class="quiet" @click="settings = true">库存设置</button>
+      </div>
+      <p v-if="imported" role="status">{{ imported }}</p>
+      <p v-if="busy && !ready" role="status">正在读取元器件</p>
+      <p v-else-if="!visibleItems.length && !busy && !error" class="blank">{{ lowStock ? '没有符合条件的低库存元件' : '没有符合条件的元器件' }}</p>
+      <template v-if="visibleItems.length">
+        <div class="parts column-labels" aria-hidden="true">
+          <span>元件 / 型号</span><span>厂商 / 封装</span><span>收纳位置</span><span>库存 / 下限</span>
+        </div>
+        <button v-for="item in visibleItems" :key="item.id" class="parts part" @click="inspect(item.id)">
+          <span class="part-title">
+            <span class="part-icon"><Glyph name="stock" /></span>
+            <span><strong>{{ item.name }}</strong><small>{{ item.model || item.category || '—' }}</small></span>
+          </span>
+          <span class="maker">{{ item.manufacturer || '—' }}<small>{{ item.packageType }}</small></span>
+          <span class="location">{{ item.storageLocation || '未指定位置' }}</span>
+          <span class="quantity" :class="{ warning: isLow(item) }">
+            {{ item.quantity }} / {{ item.minimumQuantity ?? '—' }}
+            <small v-if="isLow(item)">低库存</small>
+          </span>
+          <Glyph name="next" />
+        </button>
+      </template>
+      <button v-if="more" :disabled="busy" @click="load(true)">加载更多</button>
+    </div>
+    <template v-for="item in items" :key="item.id">
+      <ComponentDetail v-if="visited.has(item.id)" v-show="detailId === item.id && !selected && !importing"
+        :item="item" :resource-revision="resourceRevision" @edit="edit(item)" @back="detailId = null"
+        @link="imported = ''; importing = item" @balance="value => item.quantity = value" />
+    </template>
   </section>
 </template>
 
 <style scoped>
-summary { cursor: pointer; }
-summary h2 { display: inline; }
-form, article details { margin-block: .75rem; }
-article { padding-block: .75rem; border-top: 1px solid #d5dfea; overflow-wrap: anywhere; }
-.toggle { display: flex; align-items: center; }
-.toggle input { width: auto; }
-.warning { color: #9b351e; font-weight: 600; }
-small { font-size: .85rem; color: #214b78; }
-textarea { font: inherit; padding: .65rem; }
-.specification { white-space: pre-wrap; }
+.catalog-tools, .part-title { display: flex; align-items: center; gap: 12px; }
+.catalog-tools { justify-content: space-between; flex-wrap: wrap; margin: 20px 0; }
+.catalog-tools .switches { margin: 0; }
+.parts {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1fr 1fr 20px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+.column-labels { background: #f5f8fc; color: var(--muted); padding: 10px 14px; font-size: 13px; border-radius: 8px; }
+.catalog .part {
+  text-align: left;
+  background: white;
+  color: var(--ink);
+  border-radius: 0;
+  border-bottom: 1px solid #edf1f8;
+  padding: 15px 14px;
+}
+.catalog .part:hover { background: #f4f8ff; filter: none; }
+.part-icon { display: grid; place-items: center; flex: none; color: #2861eb; background: #edf4ff; width: 38px; height: 38px; border-radius: 11px; }
+.part small { display: block; color: var(--muted); font-size: 13px; }
+.quantity { color: #067766; font-weight: 600; font-variant-numeric: tabular-nums; }
+.warning, .warning small { color: #b63d20; }
+.warning small { display: inline-block; margin-left: 4px; padding: 2px 6px; border-radius: 6px; background: #fff0e9; font-size: 12px; }
+.profile h3 { margin: 0; }
 .profile { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 .profile :is(h3, fieldset, .wide, .actions) { grid-column: 1 / -1; }
 .profile :is(label, fieldset, textarea) { min-width: 0; }
@@ -258,11 +266,14 @@ fieldset { border: 1px solid #d5dfea; border-radius: .5rem; }
 .parameter { display: grid; grid-template-columns: 2fr 2fr 1fr auto; gap: .5rem; align-items: end; margin-bottom: .75rem; }
 .parameter button, .actions button + button { background: #edf3f9; color: #214b78; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-dl { display: grid; grid-template-columns: 38% 1fr; background: #f3f7fb; border-left: 3px solid #327575; }
-dt, dd { padding: .45rem .75rem; margin: 0; border-bottom: 1px solid white; }
-dt { color: #415e78; }
-dd { font-variant-numeric: tabular-nums; font-weight: 600; }
-@media (max-width: 36rem) {
+
+@media (max-width: 990px) {
+  .parts { grid-template-columns: minmax(0,1fr) minmax(64px,auto) 18px; gap: 6px; }
+  .column-labels, .maker { display: none; }
+  .catalog .part { padding: 14px 0; }
+  .location { grid-row: 2; padding-left: 50px; color: var(--muted); font-size: 13px; }
+  .quantity { grid-row: 1 / 3; grid-column: 2; max-width: 90px; text-align: right; }
+  .part > svg { grid-row: 1 / 3; grid-column: 3; }
   .parameter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

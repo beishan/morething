@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModuleHeading from './ModuleHeading.vue'
 import { ref, useId, watch } from 'vue'
 import { csrfHeaders } from './auth'
 
@@ -140,7 +141,8 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
 
 <template>
   <section :class="{ embedded: projectId }" :aria-labelledby="headingId">
-    <component :is="projectId ? 'h4' : 'h2'" :id="headingId">{{ projectId ? '项目灵感' : '灵感收集箱' }}</component>
+    <h4 v-if="projectId" :id="headingId">项目灵感</h4>
+    <ModuleHeading v-else :id="headingId" icon="ideas" title="灵感收集箱" subtitle="记录想法，整理后转为项目" />
     <form v-if="conversion" @submit.prevent="convertIdea">
       <label>{{ conversionTarget === 'project' ? '项目名称' : '需求标题' }}
         <input v-model="conversionName" :maxlength="conversionTarget === 'project' ? 120 : 160" required :disabled="busy">
@@ -153,7 +155,7 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
       </div>
     </form>
     <form v-else-if="!editing" @submit.prevent="save">
-      <label>随手记<textarea v-model="draft" rows="3" maxlength="10000" required /></label>
+      <label>随手记<textarea v-model="draft" placeholder="记下一个想法…" rows="3" maxlength="10000" required /></label>
       <button :disabled="busy || !draft.trim()" type="submit">保存灵感</button>
     </form>
     <form v-else @submit.prevent="save">
@@ -169,7 +171,7 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
         <button :disabled="busy" type="button" @click="editing = null">取消</button>
       </div>
     </form>
-    <div class="actions filters" aria-label="筛选灵感">
+    <div class="switches" aria-label="筛选灵感">
       <button v-for="(label, value) in labels" :key="value" :disabled="busy"
         :aria-pressed="status === value" @click="selectStatus(value)">{{ label }}</button>
     </div>
@@ -205,8 +207,10 @@ textarea, select {
   font: inherit;
 }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.filters { margin-top: 1.5rem; }
-.filters button[aria-pressed="false"] { background: #e6eef7; color: #214b78; }
+.switches { margin-top: 20px; }
+li .actions time { margin-right: auto; }
+li p { font-size: 16px; }
+li:last-child { padding-bottom: 0; }
 ul { list-style: none; padding: 0; }
 li { border-top: 1px solid #d5dfea; padding-bottom: .75rem; }
 li p { white-space: pre-wrap; overflow-wrap: anywhere; }

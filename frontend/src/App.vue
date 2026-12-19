@@ -172,7 +172,6 @@ onMounted(() => {
         <ManualLibrary v-if="visited.has('manuals')" v-show="active === 'manuals'" />
         <ComponentInventory v-if="visited.has('stock')" v-show="active === 'stock'" />
         <section v-if="visited.has('resources')" v-show="active === 'resources'">
-          <h2>技术资料库</h2>
           <TechnicalResources />
         </section>
       </main>

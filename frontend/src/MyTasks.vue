@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModuleHeading from './ModuleHeading.vue'
 import { ref, watch } from 'vue'
 
 const props = defineProps<{ revision: number }>()
@@ -53,8 +54,10 @@ watch(() => props.revision, () => void load(), { immediate: true })
 
 <template>
   <section aria-labelledby="my-tasks-title">
-    <h2 id="my-tasks-title">我的待办</h2>
-    <div class="filters">
+    <ModuleHeading id="my-tasks-title" icon="tasks" title="我的待办" subtitle="按日程查看项目任务">
+      <button :disabled="busy" @click="load()">刷新待办</button>
+    </ModuleHeading>
+    <div class="switches">
       <button v-for="(label, value) in windows" :key="value" :aria-pressed="selected === value"
         @click="select(value)">{{ label }}</button>
     </div>
@@ -62,8 +65,9 @@ watch(() => props.revision, () => void load(), { immediate: true })
     <p v-else-if="!tasks.length" role="status">{{ busy ? '正在读取任务' : '没有符合条件的待办' }}</p>
     <ul v-if="tasks.length">
       <li v-for="task in tasks" :key="task.id">
+        <span class="pill" :class="task.status">{{ statuses[task.status] }}</span>
         <strong>{{ task.title }}</strong>
-        <p>{{ task.projectName }} · {{ statuses[task.status] }}</p>
+        <p class="muted">{{ task.projectName }}</p>
         <p v-if="task.startDate || task.dueDate" class="dates">
           <time v-if="task.startDate" :datetime="task.startDate">{{ task.startDate }} 开始</time>
           <time v-if="task.dueDate" :datetime="task.dueDate">{{ task.dueDate }} 截止</time>
@@ -75,9 +79,11 @@ watch(() => props.revision, () => void load(), { immediate: true })
 </template>
 
 <style scoped>
-.filters, .dates { display: flex; flex-wrap: wrap; gap: .5rem; }
-.filters button[aria-pressed="false"] { background: #e6eef7; color: #214b78; }
+.dates { display: flex; flex-wrap: wrap; gap: .5rem; }
+.pill { float: right; margin-left: 12px; }
+.dates { font-size: 13px; }
+li:last-child { border: 0; }
 ul { list-style: none; padding: 0; }
-li { border-bottom: 1px solid #d5dfea; padding: .75rem 0; overflow-wrap: anywhere; }
+li { display: flow-root; border-bottom: 1px solid #d5dfea; padding: .75rem 0; overflow-wrap: anywhere; }
 li p { margin: .35rem 0 0; }
 </style>

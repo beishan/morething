@@ -67,7 +67,7 @@ onMounted(() => void load())
       if ((event.target as HTMLDetailsElement).open && !opened.includes(manual.id)) opened.push(manual.id)
     }">
       <summary>{{ manual.title }}</summary>
-      <p v-if="manual.content" class="content">{{ manual.content }}</p>
+      <p v-if="manual.content" class="body-copy">{{ manual.content }}</p>
       <AttachmentList v-if="opened.includes(manual.id)" ordered :path="`${path}/${manual.id}/files`" />
       <button :disabled="busy || !!selected || !!title || !!content" @click="edit(manual)">编辑说明书</button>
     </details>
@@ -91,7 +91,7 @@ onMounted(() => void load())
 <style scoped>
 form { margin-top: 1rem; }
 details { margin-block: .75rem; }
-.content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.body-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
 textarea { font: inherit; padding: .65rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 </style>

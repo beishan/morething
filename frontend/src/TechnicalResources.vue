@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModuleHeading from './ModuleHeading.vue'
 import { onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import AttachmentList from './AttachmentList.vue'
@@ -80,6 +81,7 @@ function edit(item?: TechnicalResource) {
   draft.value = item ? { title: item.title, kind: item.kind, model: item.model,
     content: item.content, sourceUrl: item.sourceUrl } : blank()
   formVisible.value = true
+  window.scrollTo(0, 0)
 }
 
 function save() {
@@ -117,11 +119,13 @@ onMounted(() => void run(() => load()))
 
 <template>
   <div class="resources">
+    <ModuleHeading v-if="!componentId" icon="resources" title="技术资料库" subtitle="技术笔记、接线图与数据手册">
+      <button v-if="!formVisible" :disabled="busy" @click="edit()">＋ 添加资料</button>
+    </ModuleHeading>
     <h4 v-if="componentId">{{ picking ? '从资料库选择' : '相关技术资料' }}</h4>
     <button v-if="componentId" :disabled="busy" @click="togglePicker">
       {{ picking ? '返回相关资料' : '关联已有资料' }}
     </button>
-    <button v-else-if="!formVisible" :disabled="busy" @click="edit()">添加资料</button>
     <form v-if="formVisible" @submit.prevent="save">
       <h4>{{ editing ? '编辑资料' : '新资料' }}</h4>
       <label>资料标题<input v-model="draft.title" maxlength="160" required :disabled="busy"></label>
@@ -138,7 +142,7 @@ onMounted(() => void run(() => load()))
         <button :disabled="busy" type="button" @click="formVisible = false">取消</button>
       </div>
     </form>
-    <form @submit.prevent="search">
+    <form v-show="!formVisible" class="lookup with-filter" @submit.prevent="search">
       <label>搜索标题、型号或正文<input v-model="keyword" type="search" maxlength="160" :disabled="busy"></label>
       <label>资料类型
         <select v-model="kind" :disabled="busy">
@@ -149,13 +153,13 @@ onMounted(() => void run(() => load()))
       <button :disabled="busy" type="submit">搜索</button>
     </form>
     <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="run(() => load())">重新读取</button></p>
-    <p v-else-if="!resources.length" role="status">{{ busy ? '正在读取资料' : '暂无符合条件的资料' }}</p>
-    <article v-for="item in resources" :key="item.id">
+    <p v-else-if="!formVisible && !resources.length" class="blank" role="status">{{ busy ? '正在读取资料' : '暂无符合条件的资料' }}</p>
+    <article v-for="item in resources" v-show="!formVisible" :key="item.id">
       <h4>{{ item.title }}</h4>
-      <p>{{ labels[item.kind] }}<template v-if="item.model"> · {{ item.model }}</template></p>
+      <p><span class="pill">{{ labels[item.kind] }}</span><template v-if="item.model"> · {{ item.model }}</template></p>
       <details v-if="item.content">
         <summary>查看正文</summary>
-        <p class="content">{{ item.content }}</p>
+        <p class="body-copy">{{ item.content }}</p>
       </details>
       <p v-if="item.sourceUrl"><a :href="item.sourceUrl" target="_blank" rel="noopener noreferrer">打开资料来源</a></p>
       <details v-if="!picking" @toggle="event => {
@@ -169,7 +173,7 @@ onMounted(() => void run(() => load()))
       </button>
       <button v-else :disabled="busy || formVisible" @click="edit(item)">编辑</button>
     </article>
-    <button v-if="more" :disabled="busy" @click="run(() => load(true))">加载更多</button>
+    <button v-if="more && !formVisible" :disabled="busy" @click="run(() => load(true))">加载更多</button>
   </div>
 </template>
 
@@ -178,6 +182,6 @@ form, details { margin-block: .75rem; }
 article { border-top: 1px solid #d5dfea; padding-block: .75rem; overflow-wrap: anywhere; }
 article h4 { margin-block: .25rem; }
 textarea, select { font: inherit; padding: .5rem; }
-.content { white-space: pre-wrap; }
+.body-copy { white-space: pre-wrap; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 </style>

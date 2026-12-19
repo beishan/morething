@@ -15,6 +15,7 @@ interface Purchase {
   receivedQuantity: number
 }
 
+const composing = ref(false)
 const purchases = ref<Purchase[]>([])
 const purchasedOn = ref('')
 const vendor = ref('')
@@ -65,6 +66,7 @@ function create() {
     })
     if (response.status === 400) throw new Error('请检查购买日期、数量和购买链接，链接须使用 HTTP 或 HTTPS')
     if (!response.ok) throw new Error('保存采购记录失败，请重试')
+    composing.value = false
     vendor.value = ''
     purchaseUrl.value = ''
     orderedQuantity.value = ''
@@ -105,15 +107,16 @@ onMounted(() => void run(() => load()))
     await load()
     if (receiving) receiving = purchases.find(item => item.id === receiving?.id) ?? null
   })">刷新采购记录</button></p>
-  <form @submit.prevent="create">
+  <button v-if="!receiving" :disabled="busy" @click="composing = !composing">{{ composing ? '收起采购表单' : '＋ 新增采购' }}</button>
+  <form v-if="composing" class="entry-form" @submit.prevent="create">
     <label>购买日期<input v-model="purchasedOn" type="date" required :disabled="busy"></label>
     <label>商家<input v-model="vendor" maxlength="160" :disabled="busy"></label>
     <label>购买链接<input v-model="purchaseUrl" type="url" maxlength="2048" :disabled="busy"></label>
     <label>购买数量<input v-model.number="orderedQuantity" type="number" min="1" max="2147483647" step="1" required :disabled="busy"></label>
     <button type="submit" :disabled="busy">添加采购记录</button>
   </form>
-  <p v-if="!purchases.length && !busy">暂无采购记录</p>
-  <ol v-if="purchases.length">
+  <p v-if="!composing && !purchases.length && !busy">暂无采购记录</p>
+  <ol v-if="!composing && purchases.length">
     <li v-for="purchase in purchases" :key="purchase.id">
       <strong>采购 #{{ purchase.id }}</strong> · <time :datetime="purchase.purchasedOn">{{ purchase.purchasedOn }}</time>
       <p v-if="purchase.vendor">{{ purchase.vendor }}</p>
@@ -133,7 +136,7 @@ onMounted(() => void run(() => load()))
       </form>
     </li>
   </ol>
-  <button v-if="more" :disabled="busy" @click="run(() => load(true))">更多采购记录</button>
+  <button v-if="more && !composing" :disabled="busy" @click="run(() => load(true))">更多采购记录</button>
 </template>
 
 <style scoped>
