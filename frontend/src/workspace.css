@@ -1,6 +1,6 @@
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
-@source inline("flex items-center justify-between gap-2 gap-3 p-2 w-full grow min-w-0 block truncate animate-spin bg-base-100 card btn btn-primary btn-ghost btn-square input");
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./App.vue";
 @plugin "daisyui" {
   themes: light --default;
   include: button, card, input;
