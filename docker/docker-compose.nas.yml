@@ -1,0 +1,9 @@
+# Applied after docker-compose.yml by the NAS release job only.
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ${MORETHING_FILES_VOLUME:-/vol1/docker/morething/data}
+        target: /app/data
+        bind:
+          create_host_path: false

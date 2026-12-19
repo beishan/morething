@@ -63,7 +63,7 @@ rollback
 - POSTGRES_USER 首次可用 morething。POSTGRES_PASSWORD 设置独立随机口令。已有数据库沿用原值，修改环境文件不会自动修改库内密码。
 - 空库填写 MORETHING_BOOTSTRAP_USERNAME 和独立的 MORETHING_BOOTSTRAP_PASSWORD。账号 3–64 个字母、数字、点、下划线或连字符，密码至少 12 字符且不超过 72 个 UTF-8 字节。含 $ 或 # 的值使用 Compose 单引号字面量。首次登录成功后清空这两项，更新凭据并重新 deploy。已有账户不会被初始化参数重置。
 - 仅 NAS 本机反代时保留 FRONTEND_BIND=127.0.0.1，NAS_HOST 留空。需要局域网直连时将 FRONTEND_BIND 改成 NAS 实际局域网 IPv4，选择空闲的 FRONTEND_PORT，并用 NAS 防火墙限制访问。NAS_HOST 可填相同 IP。Jenkins 容器内的 127.0.0.1 指向自身。使用 HTTPS 入口时设置 MORETHING_SECURE_COOKIE=true，并为反代放行 11 MB 请求体和至少 115 秒上游读取超时。若使用已有 MORETHING_HEALTH_URL，应指向返回就绪 JSON 的固定地址，NAS_HOST 优先。
-- 默认数据库卷 morething_postgres_data，附件卷 morething_manual_files。直接使用命名卷即可首次运行。如需直接管理 NAS 文件，先在宿主机建专用空目录，例如 /vol1/docker/morething/data，填 MORETHING_FILES_VOLUME 为该绝对路径，授予 UID 10001 或 MORETHING_DATA_GID 对应数字组读取、写入和目录遍历权限。不要填 Jenkins 工作区路径。已运行实例挂载不同会中止部署。切换卷前先备份、停写和迁移，核对内容后再切换。
+- 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。当 `MORETHING_FILES_VOLUME` 为空或旧值 `manual_files` 时使用 `/vol1/docker/morething/data`。已设自定义绝对路径的实例沿用该地址。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授予 UID 10001 或 `MORETHING_DATA_GID` 对应数字组读写和目录遍历权限。不要用 Jenkins 工作区或公开共享目录。缺目录、权限不足或运行实例路径不同都会阻止发布。旧附件卷按下节迁移。
 - MORETHING_VISION_* 默认留空或沿用模板。配置外部模型前核对[所发内容和授权](vision-service.md)。发布验证不调用外部 AI。
 
 ### 首次启动时后端反复重启
@@ -76,7 +76,22 @@ docker logs --tail 300 morething-backend-1 2>&1 | grep -Fq 'Bootstrap requires' 
 
 新版会在 PostgreSQL 就绪后、替换应用前检查账户状态。空库及迁移完成但没有用户的库都会验证初始登录配置。已有启用账户则跳过，所有账户都被停用时需要单独恢复已有账户。后端启动失败时只输出已知错误分类，未识别的错误需在 NAS 本机核对。
 
-若提示 MORETHING_BOOTSTRAP_PASSWORD，请在安全位置修改原文件的初始登录密码，在 Jenkins 凭据管理中用更新后的文件替换同 ID 的 Secret file，再从最新 main 运行 deploy。**保留已建库时的 POSTGRES_USER、POSTGRES_PASSWORD 和两个数据卷**。无需清库。若要通过局域网直连，还要确保 FRONTEND_BIND 是 NAS 的局域网地址。仅本机反向代理时继续使用 127.0.0.1 并留空 NAS_HOST。
+若提示 MORETHING_BOOTSTRAP_PASSWORD，请在安全位置修改原文件的初始登录密码，在 Jenkins 凭据管理中用更新后的文件替换同 ID 的 Secret file，再从最新 main 运行 deploy。**保留已建库时的 POSTGRES_USER、POSTGRES_PASSWORD、数据库卷及附件存储**。无需清库。若要通过局域网直连，还要确保 FRONTEND_BIND 是 NAS 的局域网地址。仅本机反向代理时继续使用 127.0.0.1 并留空 NAS_HOST。
+
+### 旧附件迁移到 NAS 目录
+
+只适用于使用 `morething_manual_files` 的旧实例。全新部署和已使用同一 NAS 路径的实例跳过本节。不要删除旧卷。先核对后端 `/app/data` 当前挂载、附件数量及可用空间。准备专用空目录，并在生产凭据中明确填入同一绝对路径。维护期间禁止并行发布。
+
+1. 暂停业务写入，停止 MoreThing 前端和后端并保留容器，数据库继续运行。按第 4 节备份数据库和旧卷。在能连接同一 NAS Docker 的受信任节点进入仓库根目录。
+2. 使用以下命令复制再校验。第二个参数为 NAS 路径，第三个为数字组。脚本从已停止的后端获取镜像，使用 UID 10001 只读挂载源卷，仅处理 `manual-files` 和 `technical-files` 中的原件。复制不会覆盖已有文件。重复执行时校验已有文件，遇到内容不符、不可读或符号链接会中止。检查报告的文件数与旧卷一致。
+
+```sh
+bash scripts/nas-files.sh copy /vol1/docker/morething/data 10001
+bash scripts/nas-files.sh verify /vol1/docker/morething/data 10001
+```
+
+3. 校验通过后再执行 Jenkins deploy。恢复写入前确认后端挂载类型为 bind、源路径正确，抽查旧照片、PDF 下载和新上传。将 NAS 附件目录纳入日常备份。
+4. 切换前失败可直接启动原有容器。容器已替换时，如需恢复旧挂载，使用保留的旧版配置和镜像恢复旧卷及同时间点数据库。切换后已有新写入时先保护新增文件和数据库并核对差异，禁止直接切回过期卷。Jenkins rollback 仅回退镜像。
 
 ## 4. 发版、验收和恢复
 

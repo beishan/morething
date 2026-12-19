@@ -51,6 +51,8 @@ node {
                     docker compose config --help | grep -q -- --environment
                     docker compose up --help | grep -q -- --wait-timeout
                     bash -n scripts/deploy.sh
+                    bash -n scripts/nas-files.sh
+                    sh -n scripts/check-originals.sh
                     bash -n scripts/verify.sh
                 '''
             }
@@ -64,6 +66,7 @@ node {
                     }
                 }
                 stage('Isolated startup') {
+                    sh 'bash scripts/test-nas-files.sh'
                     sh 'bash scripts/verify.sh'
                 }
             }

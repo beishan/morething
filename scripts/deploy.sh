@@ -18,8 +18,9 @@ unset MORETHING_SECURE_COOKIE MORETHING_VISION_TOKEN MORETHING_VISION_MODELS MOR
 unset FRONTEND_BIND FRONTEND_PORT MORETHING_FILES_VOLUME MORETHING_DATA_GID
 if [[ -n "${NAS_PORT:-}" ]]; then export FRONTEND_PORT="$NAS_PORT"; fi
 
+compose_files=(-f docker/docker-compose.yml)
 compose() {
-    docker compose --project-name "$project" --env-file "$env_file" -f docker/docker-compose.yml "$@"
+    docker compose --project-name "$project" --env-file "$env_file" "${compose_files[@]}" "$@"
 }
 
 # Read only non-secret interpolation inputs. Do not source the env file or print the resolved config.
@@ -103,6 +104,15 @@ case "$action" in
     *) echo 'Usage: bash scripts/deploy.sh deploy|check|rollback ENV_FILE' >&2; exit 2 ;;
 esac
 
+if [[ "$project" == morething ]]; then
+    # Older Jenkins credentials explicitly used the local named-volume default.
+    volume=$(setting MORETHING_FILES_VOLUME)
+    if [[ "$volume" == manual_files ]]; then volume=; fi
+    export MORETHING_FILES_VOLUME=${volume:-/vol1/docker/morething/data}
+    compose_files+=(-f docker/docker-compose.nas.yml)
+else
+    export MORETHING_FILES_VOLUME=manual_files
+fi
 compose config --quiet
 docker image inspect "$BACKEND_IMAGE" "$FRONTEND_IMAGE" >/dev/null
 port=$(setting FRONTEND_PORT)
@@ -130,13 +140,29 @@ if [[ "$volume" != manual_files ]]; then
     # --mount rejects missing host paths instead of creating an empty root-owned folder.
     docker run --rm --network none --pull never --group-add "$gid" \
         --mount "type=bind,source=$volume,target=/app/data" --entrypoint sh "$BACKEND_IMAGE" \
-        -ec 'file=$(mktemp /app/data/.morething-check.XXXXXXXX); rm -f "$file"'
+        -ec 'for dir in /app/data /app/data/manual-files /app/data/technical-files; do
+            if [ -e "$dir" ] || [ -L "$dir" ]; then
+                [ -d "$dir" ] && [ ! -L "$dir" ] && [ -r "$dir" ] || exit 1
+                file=$(mktemp "$dir/.morething-check.XXXXXXXX"); rm -f "$file"
+            fi
+        done'
 fi
 if [[ -n "$previous_backend" ]]; then
     previous_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$(compose ps -q backend)")
     expected=${volume%/}
     if [[ "$volume" == manual_files ]]; then expected="${project}_manual_files"; fi
-    [[ "$expected" == "$previous_mount" ]] || { echo '附件挂载与运行实例不同，请先核对并单独迁移' >&2; exit 1; }
+    [[ "$expected" == "$previous_mount" ]] || { echo '附件挂载与运行实例不同，请先按 NAS 部署文档停写、备份并迁移' >&2; exit 1; }
+elif [[ "$project" == morething ]]; then
+    # A stopped or removed backend must not bypass the old volume check.
+    stopped=$(compose ps -aq backend)
+    if [[ -n "$stopped" ]]; then
+        old_bind=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/app/data") (eq .Type "bind")}}{{.Source}}{{end}}{{end}}' "$stopped")
+        [[ -z "$old_bind" || "$old_bind" == "${volume%/}" ]] || { echo '已停止的后端使用其他附件目录，请核对 NAS 路径。' >&2; exit 1; }
+    fi
+    legacy=$(docker volume ls -q --filter 'name=^morething_manual_files$')
+    if [[ "$legacy" == morething_manual_files ]]; then
+        bash scripts/nas-files.sh verify "$volume" "$gid" "$BACKEND_IMAGE"
+    fi
 fi
 # Test port ownership before replacing any app container.
 existing=$(compose port frontend 80 2>/dev/null || true)

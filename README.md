@@ -101,8 +101,11 @@ mvn -f backend/pom.xml verify
 搜索覆盖商品信息、说明书标题和正文，也可以按分类筛选。
 
 展开一份说明书可上传多张 JPEG、PNG、WebP 图片和 PDF，每个文件最多 10 MB。
-正文可以留空。图片支持原图预览，PDF 可下载。附件保存在独立 Docker 卷中，
-可用 `MORETHING_FILES_VOLUME` 改为后端 UID 10001 可写的 NAS 绝对路径。
+正文可以留空。图片支持原图预览，PDF 可下载。Jenkins 在 NAS 发布时默认直接把附件写入
+`/vol1/docker/morething/data`，可用 `MORETHING_FILES_VOLUME` 指定其他专用绝对路径。
+其中 `manual-files` 存商品说明书附件，`technical-files` 存元件图片及技术资料。首次使用需准备目录及权限。
+已有命名卷先按[旧附件迁移说明](docs/jenkins-nas-deployment.md#旧附件迁移到-nas-目录)停写、备份和校验。
+本地单独使用基础 Compose 配置仍默认写入命名卷，请勿在生产 NAS 用本地启动命令替换现有服务。
 备份时同时保留数据库和附件目录。
 
 照片版说明书支持「前移」「后移」来调整附件顺序。点照片进入逐页预览，
