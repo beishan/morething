@@ -8,8 +8,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-
 @Component
 class AccountBootstrap implements ApplicationRunner {
     private final JdbcTemplate jdbc;
@@ -36,10 +34,8 @@ class AccountBootstrap implements ApplicationRunner {
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM sys_user)", Boolean.class))) {
             return;
         }
-        if (!username.matches("[A-Za-z0-9_.-]{3,64}") || password.length() < 12
-                || password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalStateException("Bootstrap requires a 3–64 character username and a password of at least 12 characters and at most 72 UTF-8 bytes");
-        }
+        String problem = BootstrapCredentials.problem(username, password);
+        if (problem != null) throw new IllegalStateException(problem);
         jdbc.update("INSERT INTO sys_user (username, display_name, password_hash) VALUES (?, ?, ?)",
                 username, username, encoder.encode(password));
     }

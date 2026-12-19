@@ -66,6 +66,18 @@ rollback
 - 默认数据库卷 morething_postgres_data，附件卷 morething_manual_files。直接使用命名卷即可首次运行。如需直接管理 NAS 文件，先在宿主机建专用空目录，例如 /vol1/docker/morething/data，填 MORETHING_FILES_VOLUME 为该绝对路径，授予 UID 10001 或 MORETHING_DATA_GID 对应数字组读取、写入和目录遍历权限。不要填 Jenkins 工作区路径。已运行实例挂载不同会中止部署。切换卷前先备份、停写和迁移，核对内容后再切换。
 - MORETHING_VISION_* 默认留空或沿用模板。配置外部模型前核对[所发内容和授权](vision-service.md)。发布验证不调用外部 AI。
 
+### 首次启动时后端反复重启
+
+如果 verify 成功，deploy 中 PostgreSQL 已健康、backend 显示 Restarting (1)、frontend 停在 Created，先确认根因。在 NAS 终端可以只检查旧版是否触发了初始化校验，不输出原始日志。
+
+```sh
+docker logs --tail 300 morething-backend-1 2>&1 | grep -Fq 'Bootstrap requires' && echo '旧版初始账号或密码不符合要求'
+```
+
+新版会在 PostgreSQL 就绪后、替换应用前检查账户状态。空库及迁移完成但没有用户的库都会验证初始登录配置。已有启用账户则跳过，所有账户都被停用时需要单独恢复已有账户。后端启动失败时只输出已知错误分类，未识别的错误需在 NAS 本机核对。
+
+若提示 MORETHING_BOOTSTRAP_PASSWORD，请在安全位置修改原文件的初始登录密码，在 Jenkins 凭据管理中用更新后的文件替换同 ID 的 Secret file，再从最新 main 运行 deploy。**保留已建库时的 POSTGRES_USER、POSTGRES_PASSWORD 和两个数据卷**。无需清库。若要通过局域网直连，还要确保 FRONTEND_BIND 是 NAS 的局域网地址。仅本机反向代理时继续使用 127.0.0.1 并留空 NAS_HOST。
+
 ## 4. 发版、验收和恢复
 
 先备份数据库及附件。确认任务显示的主线提交，选择 deploy。构建镜像为 morething-backend 和 morething-frontend，标签由构建号和短提交组成。项目固定为 morething，应用只发布 Nginx 的一个端口。不要再用其他 Compose 项目名或相同卷运行第二套实例。
@@ -106,4 +118,6 @@ docker build -t "$BACKEND_IMAGE" backend
 docker build -t "$FRONTEND_IMAGE" frontend
 bash scripts/verify.sh
 bash scripts/verify.sh rollback-test
+# 首次启动密码过短、已迁移但无账号、修正后重试、清除初始化信息后升级
+bash scripts/verify.sh bootstrap-test
 ```

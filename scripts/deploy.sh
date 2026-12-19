@@ -47,6 +47,49 @@ check() {
     fi
 }
 
+check_bootstrap() {
+    local state
+    # A failed ApplicationRunner can leave a fully migrated database with no users.
+    state=$(compose exec -T postgres sh -ec 'exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT to_regclass('public.sys_user') IS NOT NULL AS migrated \gset
+\if :migrated
+SELECT CASE WHEN EXISTS (SELECT 1 FROM public.sys_user WHERE enabled) THEN 'ready'
+            WHEN EXISTS (SELECT 1 FROM public.sys_user) THEN 'disabled' ELSE 'empty' END;
+\else
+SELECT 'empty';
+\endif
+SQL
+    ) || { echo '无法读取账户状态，请核对已有数据库与 POSTGRES_USER。' >&2; return 1; }
+    case "$state" in
+        ready) return 0 ;;
+        disabled) echo '没有启用的账户，初始化参数不能重置已有账户。' >&2; return 1 ;;
+        empty)
+            echo '尚无账户，正在检查首次登录配置。'
+            if ! compose run --rm --no-deps -T backend --check-bootstrap; then
+                echo '首次登录配置检查失败。请核对 Jenkins 的 morething-production-env 后重试，保留数据库密码与数据卷。' >&2
+                return 1
+            fi ;;
+        *) echo '无法确定初始账户状态，已停止发布。' >&2; return 1 ;;
+    esac
+}
+
+# Never echo raw application logs or configuration values to Jenkins.
+diagnose_backend() {
+    compose logs --no-color --tail 250 backend 2>&1 | awk '
+        /Bootstrap requires|IllegalStateException: MORETHING_BOOTSTRAP_/ {bootstrap=1}
+        /password authentication failed|SQLState.*28P01/ {auth=1}
+        /FlywayValidateException|Migration .* failed/ {migration=1}
+        /OutOfMemoryError/ {memory=1}
+        END {
+            if (bootstrap) print "后端初始化账户失败，请检查 MORETHING_BOOTSTRAP_USERNAME 和 MORETHING_BOOTSTRAP_PASSWORD。"
+            else if (auth) print "后端连接数据库认证失败，请核对建库时使用的 POSTGRES_USER 和 POSTGRES_PASSWORD。"
+            else if (migration) print "数据库迁移失败，请核对 Flyway 迁移版本。"
+            else if (memory) print "后端内存不足，请检查 NAS 可用内存。"
+            else print "未匹配已知错误，请在 NAS 本机检查应用日志，不要公开凭据。"
+        }
+    ' >&2 || true
+}
+
 start_app() {
     compose up -d --no-build --pull never --no-deps --force-recreate --wait --wait-timeout 210 backend frontend &&
         check
@@ -101,6 +144,7 @@ if [[ "$existing" != "$bind:$port" && "$port" != 0 ]]; then
     docker run --rm --pull never -p "$bind:$port:80" --entrypoint /bin/true "$FRONTEND_IMAGE"
 fi
 compose up -d --no-build --no-recreate --wait --wait-timeout 120 postgres
+if [[ "$action" == deploy ]]; then check_bootstrap; fi
 
 # Pin the running pair independently of the last successful rollback point.
 saved_backend="$project-backend:before-update"
@@ -118,7 +162,8 @@ if start_app; then
     exit 0
 fi
 
-echo '发布检查失败，以下仅输出容器状态。' >&2
+echo '发布检查失败，以下仅输出故障分类和容器状态。' >&2
+diagnose_backend
 compose ps --all >&2 || true
 if [[ -n "$previous_backend" && -n "$previous_frontend" ]]; then
     export BACKEND_IMAGE=$saved_backend FRONTEND_IMAGE=$saved_frontend
