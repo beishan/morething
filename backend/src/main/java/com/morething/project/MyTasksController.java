@@ -25,7 +25,16 @@ class MyTasksController {
         if (offset < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return jdbc.query("""
+        return jdbc.query(TASKS + window.predicate + """
+                ORDER BY COALESCE(t.due_date, t.start_date) NULLS LAST, t.id
+                LIMIT 21 OFFSET ?
+                """, (row, index) -> new TaskSummary(row.getString("id"), row.getString("project_name"),
+                row.getString("title"), row.getObject("start_date", LocalDate.class),
+                row.getObject("due_date", LocalDate.class), row.getString("status")),
+                principal.getName(), offset);
+    }
+
+    static final String TASKS = """
                 WITH account AS (
                     SELECT id, (CURRENT_TIMESTAMP AT TIME ZONE time_zone)::date AS today
                     FROM sys_user WHERE username = ? AND enabled
@@ -37,14 +46,7 @@ class MyTasksController {
                 WHERE t.status IN ('TODO', 'ACTIVE', 'BLOCKED')
                     AND p.status IN ('PLANNED', 'ACTIVE') AND p.archived_at IS NULL
                     AND
-                """ + window.predicate + """
-                ORDER BY COALESCE(t.due_date, t.start_date) NULLS LAST, t.id
-                LIMIT 21 OFFSET ?
-                """, (row, index) -> new TaskSummary(row.getString("id"), row.getString("project_name"),
-                row.getString("title"), row.getObject("start_date", LocalDate.class),
-                row.getObject("due_date", LocalDate.class), row.getString("status")),
-                principal.getName(), offset);
-    }
+                """;
 
     enum Window {
         TODAY("(t.start_date = a.today OR t.due_date = a.today)"),
@@ -52,7 +54,7 @@ class MyTasksController {
         UPCOMING("(t.start_date BETWEEN a.today + 1 AND a.today + 7 OR t.due_date BETWEEN a.today + 1 AND a.today + 7)"),
         UNSCHEDULED("(t.start_date IS NULL AND t.due_date IS NULL)");
 
-        private final String predicate;
+        final String predicate;
 
         Window(String predicate) {
             this.predicate = predicate + "\n";

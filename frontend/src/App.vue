@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import Dashboard from './Dashboard.vue'
 import Glyph from './Glyph.vue'
 import StackArt from './StackArt.vue'
 import IdeaInbox from './IdeaInbox.vue'
@@ -15,12 +16,13 @@ const ideasRevision = ref(0)
 const projectRefresh = ref(0)
 const account = ref<Account | null>(null)
 const pages = {
+  home: '首页',
   ideas: '灵感收集箱', tasks: '我的待办', projects: '我的项目',
   manuals: '商品与说明书', stock: '元器件与库存', resources: '技术资料库',
 }
 type Page = keyof typeof pages
-const active = ref<Page>('ideas')
-const visited = ref(new Set<Page>(['ideas']))
+const active = ref<Page>('home')
+const visited = ref(new Set<Page>())
 const visible = ref(false)
 
 function navigate(page: Page) {
@@ -56,9 +58,8 @@ async function changeSession(action: 'login' | 'logout') {
     accountReady.value = false
     account.value = null
     visible.value = false
-    active.value = 'ideas'
+    active.value = 'home'
     visited.value.clear()
-    visited.value.add('ideas')
     await loadAccount()
   } catch (failure) {
     authError.value = failure instanceof Error ? failure.message : '操作失败，请重试'
@@ -145,7 +146,7 @@ onMounted(() => {
       <aside>
         <nav aria-label="工作台">
           <template v-for="(label, page) in pages" :key="page">
-            <h2 v-if="page === 'ideas' || page === 'manuals'">{{ page === 'ideas' ? '工作台' : '资料与库存' }}</h2>
+            <h2 v-if="page === 'home' || page === 'manuals'">{{ page === 'home' ? '工作台' : '资料与库存' }}</h2>
             <button class="btn btn-ghost" :aria-current="active === page ? 'page' : undefined" @click="navigate(page)">
               <Glyph :name="page"/>{{ label }}
             </button>
@@ -161,9 +162,10 @@ onMounted(() => {
           </button>
         </div>
       </aside>
-      <main :key="account.id" class="content">
+      <main :key="account.id" class="content" :class="{ overview: active === 'home' }">
         <p v-if="authError" role="alert">{{ authError }}</p>
-        <IdeaInbox v-show="active === 'ideas'" :revision="ideasRevision" @converted="projectRefresh++" />
+        <Dashboard v-if="active === 'home'" :account="account" @navigate="navigate" />
+        <IdeaInbox v-if="visited.has('ideas')" v-show="active === 'ideas'" :revision="ideasRevision" @converted="projectRefresh++" />
         <MyTasks v-if="visited.has('tasks')" v-show="active === 'tasks'" :revision="tasksRevision" />
         <ProjectList v-if="visited.has('projects')" v-show="active === 'projects'" @tasks-changed="tasksRevision++"
           @idea-converted="projectRefresh++" @idea-unassigned="ideasRevision++" :time-zone="account.timeZone" :revision="projectRefresh" />

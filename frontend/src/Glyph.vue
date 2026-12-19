@@ -1,5 +1,9 @@
 <script setup lang="ts">
 const paths = {
+  home: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  calendar: 'M3 5h18v16H3ZM7 3v4m10-4v4M3 10h18',
+  plus: 'M4 12h16M12 4v16',
+  next: 'M9 5l7 7-7 7',
   ideas: 'M9 18h6m-5 4h4M8 15c0-3-3-3-3-7a7 7 0 0 1 14 0c0 4-3 4-3 7Z',
   tasks: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm2 9 3 3 7-7',
   projects: 'M2 7V5q0-2 2-2h6l3 3h7q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20',
