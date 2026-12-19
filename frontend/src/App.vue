@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
+import type { DashboardModule } from './detail'
+import ProjectTasks from './ProjectTasks.vue'
 import Dashboard from './Dashboard.vue'
 import Glyph from './Glyph.vue'
 import StackArt from './StackArt.vue'
@@ -11,6 +13,7 @@ import ComponentInventory from './ComponentInventory.vue'
 import TechnicalResources from './TechnicalResources.vue'
 import { currentAccount, submitAuth, type Account } from './auth'
 
+const inventory = ref<InstanceType<typeof ComponentInventory>>()
 const tasksRevision = ref(0)
 const ideasRevision = ref(0)
 const projectRefresh = ref(0)
@@ -21,11 +24,20 @@ const pages = {
   manuals: '商品与说明书', stock: '元器件与库存', resources: '技术资料库',
 }
 type Page = keyof typeof pages
+const backButton = ref<HTMLButtonElement>()
+const entry = ref<{ page: DashboardModule; id: string } | null>(null)
+function openEntry(page: DashboardModule, id: string) {
+  entry.value = { page, id }
+  void nextTick(() => backButton.value?.focus({ preventScroll: true }))
+  window.scrollTo(0, 0)
+}
+
 const active = ref<Page>('home')
 const visited = ref(new Set<Page>())
 const visible = ref(false)
 
 function navigate(page: Page) {
+  entry.value = null
   visited.value.add(page)
   active.value = page
   window.scrollTo(0, 0)
@@ -59,6 +71,7 @@ async function changeSession(action: 'login' | 'logout') {
     account.value = null
     visible.value = false
     active.value = 'home'
+    entry.value = null
     visited.value.clear()
     await loadAccount()
   } catch (failure) {
@@ -147,7 +160,7 @@ onMounted(() => {
         <nav aria-label="工作台">
           <template v-for="(label, page) in pages" :key="page">
             <h2 v-if="page === 'home' || page === 'manuals'">{{ page === 'home' ? '工作台' : '资料与库存' }}</h2>
-            <button class="btn btn-ghost" :aria-current="active === page ? 'page' : undefined" @click="navigate(page)">
+            <button class="btn btn-ghost" :aria-current="(entry?.page ?? active) === page ? 'page' : undefined" @click="navigate(page)">
               <Glyph :name="page"/>{{ label }}
             </button>
           </template>
@@ -162,15 +175,27 @@ onMounted(() => {
           </button>
         </div>
       </aside>
-      <main :key="account.id" class="content" :class="{ overview: active === 'home' }">
+      <main :key="account.id" class="content" :class="{ overview: active === 'home' && !entry }">
         <p v-if="authError" role="alert">{{ authError }}</p>
-        <Dashboard v-if="active === 'home'" :account="account" @navigate="navigate" />
+        <Dashboard v-if="active === 'home'" v-show="!entry" :entry="entry" :account="account"
+          @navigate="navigate" @open="openEntry" />
+        <template v-if="entry">
+          <button ref="backButton" class="quiet" @click="navigate('home')">← 返回首页</button>
+          <ProjectTasks v-if="entry.page === 'tasks'" :task-id="entry.id" :requirements-revision="0"
+            @saved="tasksRevision++" />
+          <ProjectList v-else-if="entry.page === 'projects'" :entry-id="entry.id" :time-zone="account.timeZone"
+            :revision="0" @tasks-changed="tasksRevision++; projectRefresh++"
+            @idea-converted="projectRefresh++" @idea-unassigned="ideasRevision++" />
+          <IdeaInbox v-else-if="entry.page === 'ideas'" :entry-id="entry.id"
+            @changed="ideasRevision++" @converted="projectRefresh++" />
+          <ComponentInventory v-else :entry-id="entry.id" @updated="item => inventory?.syncItem(item)" />
+        </template>
         <IdeaInbox v-if="visited.has('ideas')" v-show="active === 'ideas'" :revision="ideasRevision" @converted="projectRefresh++" />
         <MyTasks v-if="visited.has('tasks')" v-show="active === 'tasks'" :revision="tasksRevision" />
         <ProjectList v-if="visited.has('projects')" v-show="active === 'projects'" @tasks-changed="tasksRevision++"
           @idea-converted="projectRefresh++" @idea-unassigned="ideasRevision++" :time-zone="account.timeZone" :revision="projectRefresh" />
         <ManualLibrary v-if="visited.has('manuals')" v-show="active === 'manuals'" />
-        <ComponentInventory v-if="visited.has('stock')" v-show="active === 'stock'" />
+        <ComponentInventory ref="inventory" v-if="visited.has('stock')" v-show="active === 'stock'" />
         <section v-if="visited.has('resources')" v-show="active === 'resources'">
           <TechnicalResources />
         </section>

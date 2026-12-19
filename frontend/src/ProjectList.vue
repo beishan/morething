@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { readDetail } from './detail'
 import Glyph from './Glyph.vue'
 import ModuleHeading from './ModuleHeading.vue'
-import { ref, watch } from 'vue'
+import { ref, useId, watch } from 'vue'
 import { csrfHeaders } from './auth'
 import ProjectTasks from './ProjectTasks.vue'
 import ProjectLogs from './ProjectLogs.vue'
@@ -11,9 +12,10 @@ import ProjectVersions from './ProjectVersions.vue'
 import IdeaInbox from './IdeaInbox.vue'
 import { projectStatuses as labels, type Project, type ProjectStatus } from './project'
 
-const props = defineProps<{ timeZone: string; revision: number }>()
+const props = defineProps<{ timeZone: string; revision: number; entryId?: string }>()
 const emit = defineEmits<{ tasksChanged: []; ideaUnassigned: []; ideaConverted: [] }>()
 
+const headingId = useId()
 const projects = ref<Project[]>([])
 const current = ref<string | null>(null)
 const visited = ref(new Set<string>())
@@ -77,6 +79,13 @@ async function load(append = false) {
   loading.value = true
   error.value = ''
   try {
+    if (props.entryId) {
+      const project = await readDetail<Project>('projects', props.entryId)
+      projects.value = [project]
+      archived.value = !!project.archivedAt
+      openProject(project.id)
+      return
+    }
     const last = append ? projects.value.at(-1) : undefined
     const params = new URLSearchParams({ archived: String(archived.value), keyword: query.value })
     if (last) params.set('before', last.id)
@@ -87,8 +96,10 @@ async function load(append = false) {
     more.value = page.length > pageSize
     projects.value = [...(append ? projects.value : []), ...page.slice(0, pageSize)]
     if (!projects.value.some(project => project.id === current.value)) current.value = null
-  } catch {
-    if (request === listRequest) error.value = '读取项目失败，请重试'
+  } catch (failure) {
+    if (request === listRequest) {
+      error.value = props.entryId && failure instanceof Error ? failure.message : '读取项目失败，请重试'
+    }
   } finally {
     if (request === listRequest) loading.value = false
   }
@@ -119,6 +130,11 @@ async function setArchived(project: Project, value: boolean) {
       body: JSON.stringify({ archived: value }),
     })
     if (!response.ok) throw new Error('更新归档失败')
+    if (props.entryId) {
+      archived.value = value
+      emit('tasksChanged')
+      return
+    }
     current.value = null
     projects.value = projects.value.filter(item => item.id !== project.id)
     emit('tasksChanged')
@@ -178,12 +194,12 @@ watch(() => props.revision, () => void load(), { immediate: true })
 </script>
 
 <template>
-  <section aria-labelledby="projects-title">
-    <ModuleHeading id="projects-title" icon="projects" title="我的项目" subtitle="跟踪项目进度、任务与版本">
-      <button v-if="!archived && !creating && !current" :disabled="loading" @click="creating = true">＋ 新建项目</button>
-      <button v-if="current" :disabled="loading || !!editing || !!pausing" @click="openProject(null)">← 返回项目列表</button>
+  <section :aria-labelledby="headingId">
+    <ModuleHeading :id="headingId" icon="projects" title="我的项目" subtitle="跟踪项目进度、任务与版本">
+      <button v-if="!entryId && !archived && !creating && !current" :disabled="loading" @click="creating = true">＋ 新建项目</button>
+      <button v-if="!entryId && current" :disabled="loading || !!editing || !!pausing" @click="openProject(null)">← 返回项目列表</button>
     </ModuleHeading>
-    <template v-if="!creating && !current">
+    <template v-if="!entryId && !creating && !current">
       <div class="switches">
         <button :aria-pressed="!archived" :disabled="loading" @click="selectArchive(false)">当前项目</button>
         <button :aria-pressed="archived" :disabled="loading" @click="selectArchive(true)">已归档</button>
@@ -252,7 +268,7 @@ watch(() => props.revision, () => void load(), { immediate: true })
             <p>{{ project.sourceContent }}</p>
           </template>
         </details>
-        <details :name="'project-' + project.id" @toggle="event => {
+        <details :name="headingId + '-' + project.id" @toggle="event => {
           if ((event.target as HTMLDetailsElement).open && !openedTasks.includes(project.id)) {
             openedTasks.push(project.id)
           }
@@ -262,7 +278,7 @@ watch(() => props.revision, () => void load(), { immediate: true })
             :requirements-revision="requirementRevisions[project.id] ?? 0"
             @saved="emit('tasksChanged')" />
         </details>
-        <details :name="'project-' + project.id" @toggle="event => {
+        <details :name="headingId + '-' + project.id" @toggle="event => {
           if ((event.target as HTMLDetailsElement).open && !openedRequirements.includes(project.id)) {
             openedRequirements.push(project.id)
           }
@@ -272,7 +288,7 @@ watch(() => props.revision, () => void load(), { immediate: true })
             :versions-revision="versionRevisions[project.id] ?? 0"
             :ideas-revision="ideaRevisions[project.id] ?? 0" @saved="refreshRequirements(project.id)" />
         </details>
-        <details :name="'project-' + project.id" @toggle="event => {
+        <details :name="headingId + '-' + project.id" @toggle="event => {
           if ((event.target as HTMLDetailsElement).open && !openedLogs.includes(project.id)) {
             openedLogs.push(project.id)
           }
@@ -281,7 +297,7 @@ watch(() => props.revision, () => void load(), { immediate: true })
           <ProjectLogs v-if="openedLogs.includes(project.id)" :project-id="project.id" :time-zone="timeZone"
             :revision="logRevisions[project.id] ?? 0" />
         </details>
-        <details :name="'project-' + project.id" @toggle="event => {
+        <details :name="headingId + '-' + project.id" @toggle="event => {
           if ((event.target as HTMLDetailsElement).open && !openedVersions.includes(project.id)) {
             openedVersions.push(project.id)
           }
@@ -290,7 +306,7 @@ watch(() => props.revision, () => void load(), { immediate: true })
           <ProjectVersions v-if="openedVersions.includes(project.id)" :project-id="project.id"
             @saved="refreshVersions(project.id)" />
         </details>
-        <details :name="'project-' + project.id" @toggle="event => {
+        <details :name="headingId + '-' + project.id" @toggle="event => {
           if ((event.target as HTMLDetailsElement).open && !openedIdeas.includes(project.id)) {
             openedIdeas.push(project.id)
           }

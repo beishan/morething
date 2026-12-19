@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { readDetail } from './detail'
 import { csrfHeaders } from './auth'
 import VisionSettings from './VisionSettings.vue'
 import DatasheetImport from './DatasheetImport.vue'
@@ -9,12 +10,25 @@ import ComponentDetail from './ComponentDetail.vue'
 import Glyph from './Glyph.vue'
 import type { InventoryProfile as Profile, InventoryItem as Item } from './inventory'
 
+const props = defineProps<{ entryId?: string }>()
+const emit = defineEmits<{ updated: [item: Item] }>()
 const path = '/api/v1/components'
 const items = ref<Item[]>([])
 const detailId = ref<string | null>(null)
 const visited = ref(new Set<string>())
 const settings = ref(false)
-const listing = computed(() => !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
+const listing = computed(() => !props.entryId && !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
+
+function syncItem(item: Item) {
+  const existing = items.value.find(row => row.id === item.id)
+  if (existing) Object.assign(existing, item)
+}
+defineExpose({ syncItem })
+
+function balance(item: Item, quantity: number) {
+  item.quantity = quantity
+  emit('updated', item)
+}
 
 function inspect(id: string) {
   visited.value.add(id)
@@ -62,6 +76,13 @@ async function load(append = false) {
   busy.value = true
   error.value = ''
   try {
+    if (props.entryId) {
+      const item = await readDetail<Item>('stock', props.entryId)
+      items.value = [item]
+      inspect(item.id)
+      if (imported.value) emit('updated', item)
+      return
+    }
     const params = new URLSearchParams({ keyword: query.value, lowStock: String(lowStock.value) })
     const last = append ? items.value.at(-1) : undefined
     if (last) params.set('before', last.id)
@@ -72,8 +93,8 @@ async function load(append = false) {
     more.value = page.length > pageSize
     if (!items.value.some(item => item.id === detailId.value)) detailId.value = null
     ready.value = true
-  } catch {
-    error.value = '读取元器件失败，请重试'
+  } catch (failure) {
+    error.value = props.entryId && failure instanceof Error ? failure.message : '读取元器件失败，请重试'
   } finally {
     busy.value = false
   }
@@ -123,6 +144,7 @@ async function save() {
     })
     if (!response.ok) throw new Error()
     const saved: Item = await response.json()
+    emit('updated', saved)
     if (id) items.value = items.value.map(item => item.id === id ? saved : item)
     else {
       query.value = ''
@@ -150,6 +172,8 @@ async function save() {
     <p v-if="error" role="alert">{{ error }}
       <button v-if="!creating && !selected" :disabled="busy" @click="load()">重新读取</button>
     </p>
+    <p v-if="entryId && busy && !detailId" role="status">正在读取元器件</p>
+    <p v-if="entryId && imported" role="status">{{ imported }}</p>
     <div v-if="settings" class="surface">
       <button class="quiet" @click="settings = false">← 返回元件列表</button>
       <h3>库存设置</h3>
@@ -226,8 +250,8 @@ async function save() {
     </div>
     <template v-for="item in items" :key="item.id">
       <ComponentDetail v-if="visited.has(item.id)" v-show="detailId === item.id && !selected && !importing"
-        :item="item" :resource-revision="resourceRevision" @edit="edit(item)" @back="detailId = null"
-        @link="imported = ''; importing = item" @balance="value => item.quantity = value" />
+        :direct="!!entryId" :item="item" :resource-revision="resourceRevision" @edit="edit(item)" @back="detailId = null"
+        @link="imported = ''; importing = item" @balance="value => balance(item, value)" />
     </template>
   </section>
 </template>

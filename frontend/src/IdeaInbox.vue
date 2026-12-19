@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { readDetail } from './detail'
 import ModuleHeading from './ModuleHeading.vue'
 import { ref, useId, watch } from 'vue'
 import { csrfHeaders } from './auth'
 
-const props = defineProps<{ projectId?: string; revision?: number }>()
-const emit = defineEmits<{ converted: []; requirementCreated: []; unassigned: [] }>()
+const props = defineProps<{ projectId?: string; revision?: number; entryId?: string }>()
+const emit = defineEmits<{ converted: []; changed: []; requirementCreated: []; unassigned: [] }>()
 const headingId = useId()
 const labels = { INBOX: '待整理', SHELVED: '暂存', DISCARDED: '已放弃', ADOPTED: '已采纳' }
 const conversion = ref<Idea | null>(null)
@@ -30,6 +31,10 @@ const hasMore = ref(false)
 const pageSize = 20
 
 async function loadPage(offset = 0) {
+  if (props.entryId) {
+    ideas.value = [await readDetail<Idea>('ideas', props.entryId)]
+    return
+  }
   const query = new URLSearchParams({ status: status.value, offset: String(offset) })
   if (props.projectId) query.set('projectId', props.projectId)
   const response = await fetch(`/api/v1/ideas?${query}`)
@@ -81,6 +86,7 @@ async function save() {
         projectId: target ? undefined : props.projectId }),
     })
     if (!response.ok) throw new Error('保存灵感失败，请重试')
+    emit('changed')
     if (target) editing.value = null
     else {
       draft.value = ''
@@ -116,6 +122,7 @@ async function convertIdea() {
     if (!response.ok) throw new Error(toRequirement ? '转为需求失败，请重试' : '立项失败，请重试')
     if (toRequirement) emit('requirementCreated')
     else emit('converted')
+    emit('changed')
     conversion.value = null
     status.value = 'ADOPTED'
     ideas.value = []
@@ -142,7 +149,8 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
 <template>
   <section :class="{ embedded: projectId }" :aria-labelledby="headingId">
     <h4 v-if="projectId" :id="headingId">项目灵感</h4>
-    <ModuleHeading v-else :id="headingId" icon="ideas" title="灵感收集箱" subtitle="记录想法，整理后转为项目" />
+    <ModuleHeading v-else :id="headingId" icon="ideas" :title="entryId ? '灵感详情' : '灵感收集箱'"
+      :subtitle="entryId ? '查看、编辑或转为项目' : '记录想法，整理后转为项目'" />
     <form v-if="conversion" @submit.prevent="convertIdea">
       <label>{{ conversionTarget === 'project' ? '项目名称' : '需求标题' }}
         <input v-model="conversionName" :maxlength="conversionTarget === 'project' ? 120 : 160" required :disabled="busy">
@@ -154,11 +162,11 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
         <button :disabled="busy" type="button" @click="conversion = null">取消</button>
       </div>
     </form>
-    <form v-else-if="!editing" @submit.prevent="save">
+    <form v-else-if="!editing && !entryId" @submit.prevent="save">
       <label>随手记<textarea v-model="draft" placeholder="记下一个想法…" rows="3" maxlength="10000" required /></label>
       <button :disabled="busy || !draft.trim()" type="submit">保存灵感</button>
     </form>
-    <form v-else @submit.prevent="save">
+    <form v-else-if="editing" @submit.prevent="save">
       <label>编辑灵感<textarea v-model="editContent" rows="4" maxlength="10000" required /></label>
       <label v-if="editing.status !== 'ADOPTED'">
         状态
@@ -171,7 +179,7 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
         <button :disabled="busy" type="button" @click="editing = null">取消</button>
       </div>
     </form>
-    <div class="switches" aria-label="筛选灵感">
+    <div v-if="!entryId" class="switches" aria-label="筛选灵感">
       <button v-for="(label, value) in labels" :key="value" :disabled="busy"
         :aria-pressed="status === value" @click="selectStatus(value)">{{ label }}</button>
     </div>
@@ -179,6 +187,7 @@ watch(() => props.revision, () => void run(() => loadPage()), { immediate: true 
     <p v-else-if="!ideas.length" role="status">{{ busy ? '正在读取灵感' : '这个列表里还没有灵感' }}</p>
     <ul v-if="ideas.length">
       <li v-for="idea in ideas" :key="idea.id">
+        <span v-if="entryId" class="pill">{{ labels[idea.status] }}</span>
         <p>{{ idea.content }}</p>
         <div class="actions">
           <time :datetime="idea.createdAt">{{ new Date(idea.createdAt).toLocaleString() }}</time>

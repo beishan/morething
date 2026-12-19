@@ -3,6 +3,7 @@ package com.morething.project;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,6 +18,23 @@ class MyTasksController {
 
     MyTasksController(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    record TaskDetail(String id, String projectId, String projectName, String title,
+                      LocalDate startDate, LocalDate dueDate, String status, String requirementId) {}
+
+    @GetMapping("/api/v1/tasks/{id}")
+    TaskDetail detail(Principal principal, @PathVariable long id) {
+        return jdbc.query("""
+                SELECT t.id, t.project_id, p.name, t.title, t.start_date, t.due_date, t.status, t.requirement_id
+                FROM project_task t JOIN project p ON p.owner_id = t.owner_id AND p.id = t.project_id
+                JOIN sys_user u ON u.id = t.owner_id
+                WHERE t.id = ? AND u.username = ? AND u.enabled
+                """, (row, index) -> new TaskDetail(row.getString("id"), row.getString("project_id"),
+                row.getString("name"), row.getString("title"), row.getObject("start_date", LocalDate.class),
+                row.getObject("due_date", LocalDate.class), row.getString("status"), row.getString("requirement_id")),
+                id, principal.getName()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
     @GetMapping("/api/v1/tasks")

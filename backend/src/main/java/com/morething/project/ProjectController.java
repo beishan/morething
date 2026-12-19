@@ -30,6 +30,17 @@ class ProjectController {
         this.jdbc = jdbc;
     }
 
+    @GetMapping("/projects/{id}")
+    Project detail(Principal principal, @PathVariable long id) {
+        return jdbc.query("""
+                SELECT p.*, i.content AS source_content
+                FROM project p JOIN sys_user u ON u.id = p.owner_id
+                LEFT JOIN idea i ON i.owner_id = p.owner_id AND i.id = p.source_idea_id
+                WHERE p.id = ? AND u.username = ? AND u.enabled
+                """, PROJECT_ROW, id, principal.getName()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
     @GetMapping("/projects")
     List<Project> list(Principal principal, @RequestParam(required = false) Long before,
                        @RequestParam(defaultValue = "false") boolean archived,

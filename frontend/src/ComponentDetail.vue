@@ -6,7 +6,7 @@ import ComponentPurchases from './ComponentPurchases.vue'
 import TechnicalResources from './TechnicalResources.vue'
 import type { InventoryItem } from './inventory'
 
-defineProps<{ item: InventoryItem; resourceRevision: number }>()
+defineProps<{ item: InventoryItem; resourceRevision: number; direct: boolean }>()
 const emit = defineEmits<{ edit: []; link: []; back: []; balance: [quantity: number] }>()
 const tabs = { profile: '元件档案', stock: '库存流水', purchases: '采购到货', resources: '技术资料' }
 type Tab = keyof typeof tabs
@@ -29,7 +29,7 @@ function received(quantity: number) {
   <div class="surface detail">
     <div class="detail-top">
       <div>
-        <button class="quiet" @click="emit('back')">← 返回元件列表</button>
+        <button v-if="!direct" class="quiet" @click="emit('back')">← 返回元件列表</button>
         <h3>{{ item.name }}</h3>
         <span class="muted">{{ item.model || '未填写型号' }} · #{{ item.id }}</span>
       </div>

@@ -34,6 +34,13 @@ class InventoryController {
         this.ledger = ledger;
     }
 
+    @GetMapping("/{componentId}")
+    Component detail(Principal principal, @PathVariable long componentId) {
+        return jdbc.query("SELECT * FROM component WHERE owner_id = ? AND id = ?",
+                COMPONENT_ROW, owner(principal), componentId).stream().findFirst()
+                .orElseThrow(InventoryController::missing);
+    }
+
     @GetMapping
     List<Component> list(Principal principal, @RequestParam(defaultValue = "") String keyword,
                          @RequestParam(defaultValue = "9223372036854775807") long before,

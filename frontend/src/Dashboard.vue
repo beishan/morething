@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import type { DashboardModule } from './detail'
 import type { Account } from './auth'
 import Glyph from './Glyph.vue'
 
-const props = defineProps<{ account: Account }>()
-defineEmits<{ navigate: [key: Module] }>()
+const props = defineProps<{ account: Account; entry: { page: DashboardModule; id: string } | null }>()
+defineEmits<{ navigate: [key: Module]; open: [key: Module, id: string] }>()
 const sections = {
   tasks: ['今日待办', '我的待办', '今天没有待办'],
   projects: ['进行中的项目', '我的项目', '暂无进行中的项目'],
@@ -67,10 +68,29 @@ function refresh() {
   now.value = new Date()
   panels.forEach(panel => void load(panel))
 }
+const dashboard = ref<HTMLElement>()
+watch(() => props.entry, (current, previous) => {
+  if (current || !previous) return
+  now.value = new Date()
+  panels.forEach(async panel => {
+    await load(panel, panel.offset)
+    if (panel.key !== previous.page) return
+    await nextTick()
+    // Do not steal focus if the user already moved on while the panel refreshed.
+    if (props.entry || document.activeElement !== document.body) return
+    const card = dashboard.value?.querySelector<HTMLElement>('.panel.' + panel.key)
+    const rows = card?.querySelectorAll<HTMLButtonElement>('.entry')
+    const source = Array.from(rows ?? []).find(row => row.dataset.id === previous.id)
+    const target = source ?? card?.querySelector<HTMLButtonElement>('.panel-head button')
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest' })
+  })
+})
 let timer: number
 onMounted(() => {
   refresh()
   timer = window.setInterval(() => {
+    if (props.entry) return
     const today = new Date()
     if (date.format(now.value) !== date.format(today)) {
       if (!panels.some(p => p.loading)) refresh()
@@ -84,7 +104,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dashboard">
+  <div ref="dashboard" class="dashboard">
     <div class="welcome">
       <svg viewBox="0 0 420 180" aria-hidden="true" class="skyline">
         <defs>
@@ -138,34 +158,37 @@ onUnmounted(() => {
           {{ sections[p.key][2] }}
         </div>
         <ul v-else>
-          <li v-for="item in p.items" :key="item.id" class="flex items-center gap-3">
-            <template v-if="'title' in item">
-              <div class="min-w-0 grow">
-                <strong :title="item.title">{{ item.title }}</strong>
-                <small>{{ item.projectName }}</small>
-              </div>
-              <span class="tag" :class="item.status">{{ statuses[item.status] }}</span>
-            </template>
-            <template v-else-if="'tasks' in item">
-              <div class="min-w-0 grow">
-                <strong :title="item.name">{{ item.name }}</strong>
-                <progress v-if="item.tasks" :aria-label="item.name + '任务进度'" :value="item.done" :max="item.tasks"/>
-              </div>
-              <span class="meta">{{ item.tasks ? item.done + ' / ' + item.tasks + ' 完成' : '暂无任务' }}</span>
-            </template>
-            <template v-else-if="'preview' in item">
-              <span class="bullet"></span>
-              <span class="snippet grow" :title="item.preview">{{ item.preview }}</span>
-              <time class="meta" :datetime="item.createdAt">{{ shortDate.format(new Date(item.createdAt)) }}</time>
-            </template>
-            <template v-else>
-              <div class="min-w-0 grow">
-                <strong :title="item.name">{{ item.name }}</strong>
-                <small>{{ item.model || '未填写型号' }}</small>
-              </div>
-              <span class="meta">下限 {{ item.minimumQuantity }}</span>
-              <span class="tag">剩余 {{ item.quantity }}</span>
-            </template>
+          <li v-for="item in p.items" :key="item.id">
+            <button class="entry flex items-center gap-3" :data-id="item.id" @click="$emit('open', p.key, item.id)">
+              <template v-if="'title' in item">
+                <span class="min-w-0 grow">
+                  <strong :title="item.title">{{ item.title }}</strong>
+                  <small>{{ item.projectName }}</small>
+                </span>
+                <span class="tag" :class="item.status">{{ statuses[item.status] }}</span>
+              </template>
+              <template v-else-if="'tasks' in item">
+                <span class="min-w-0 grow">
+                  <strong :title="item.name">{{ item.name }}</strong>
+                  <progress v-if="item.tasks" :aria-label="item.name + '任务进度'" :value="item.done" :max="item.tasks"/>
+                </span>
+                <span class="meta">{{ item.tasks ? item.done + ' / ' + item.tasks + ' 完成' : '暂无任务' }}</span>
+              </template>
+              <template v-else-if="'preview' in item">
+                <span class="bullet"></span>
+                <span class="snippet grow" :title="item.preview">{{ item.preview }}</span>
+                <time class="meta" :datetime="item.createdAt">{{ shortDate.format(new Date(item.createdAt)) }}</time>
+              </template>
+              <template v-else>
+                <span class="min-w-0 grow">
+                  <strong :title="item.name">{{ item.name }}</strong>
+                  <small>{{ item.model || '未填写型号' }}</small>
+                </span>
+                <span class="meta">下限 {{ item.minimumQuantity }}</span>
+                <span class="tag">剩余 {{ item.quantity }}</span>
+              </template>
+              <Glyph name="next"/>
+            </button>
           </li>
         </ul>
         <div v-if="p.total > pageSize && !p.failed" class="pager flex items-center gap-2">
@@ -230,7 +253,20 @@ onUnmounted(() => {
 .BLOCKED { color: #ba381c; background: #fff0e9; }
 .TODO { color: #526584; background: #f0f4fa; }
 ul { list-style: none; margin: 0; padding: 0; }
-li { min-height: 64px; padding: 8px 0; font-size: 14px; }
+.entry {
+  min-height: 64px;
+  width: 100%;
+  padding: 8px 0;
+  font-size: 14px;
+  text-align: left;
+  border-radius: 8px;
+}
+.entry > svg { color: #8798b2; width: 15px; }
+.dashboard .entry:is(:hover, :focus-visible) { background: var(--wash); color: var(--accent); }
+@media (max-width: 420px) {
+  .entry { gap: 6px; }
+  .entry > svg { width: 12px; }
+}
 li + li { border-top: 1px solid #edf0f6; }
 strong, small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 strong { font-weight: 600; }

@@ -23,6 +23,16 @@ class IdeaController {
         this.jdbc = jdbc;
     }
 
+    @GetMapping("/{id}")
+    Idea detail(Principal principal, @PathVariable long id) {
+        return jdbc.query("""
+                SELECT i.id, i.content, i.status, i.created_at
+                FROM idea i JOIN sys_user u ON u.id = i.owner_id
+                WHERE i.id = ? AND u.username = ? AND u.enabled
+                """, IDEA_ROW, id, principal.getName()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
     @GetMapping
     List<Idea> list(Principal principal, @RequestParam(defaultValue = "INBOX") Status status,
                     @RequestParam(defaultValue = "0") int offset,
