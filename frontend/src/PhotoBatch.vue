@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref } from 'vue'
+import { csrfHeaders } from './auth'
+import { sourceKind } from './productSource'
+
+defineProps<{ disabled: boolean; standalone?: boolean }>()
+const emit = defineEmits<{ submit: []; change: [] }>()
+const picker = ref<HTMLInputElement>()
+const dialog = ref<HTMLDialogElement>()
+const queue = ref<{ file: File; url: string }[]>([])
+const warning = ref('')
+const total = ref(0)
+const failed = ref('')
+let decide: (retry: boolean) => void
+
+function add(files: File[]) {
+  const rejected: string[] = []
+  for (const file of files) {
+    if (!file.size || file.size > 10 * 1024 * 1024 || !/\.(png|jpe?g|webp)$/i.test(file.name) && !/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      rejected.push(file.name)
+    } else {
+      // Never open an untrusted upload as HTML or SVG in the application origin.
+      const type = /^image\/(png|jpeg|webp)$/.test(file.type) ? file.type : 'application/octet-stream'
+      queue.value.push({ file, url: URL.createObjectURL(file.slice(0, file.size, type)) })
+    }
+  }
+  warning.value = rejected.length ? '未加入（请检查格式或大小）' + rejected.join('、') : ''
+  emit('change')
+}
+
+function remove(index: number) {
+  URL.revokeObjectURL(queue.value.splice(index, 1)[0].url)
+  emit('change')
+}
+
+function clear() {
+  for (const item of queue.value) URL.revokeObjectURL(item.url)
+  queue.value = []
+  warning.value = ''
+}
+
+onBeforeUnmount(clear)
+
+async function upload(componentId: string, resourceId?: string) {
+  if (!queue.value.length) return
+  total.value = queue.value.length
+  dialog.value!.showModal()
+  let headers: HeadersInit | undefined
+  try {
+    while (queue.value.length) {
+      const file = queue.value[0].file
+      failed.value = ''
+      try {
+        if (await sourceKind(file) !== 'image') throw new Error()
+        const body = new FormData()
+        body.append('file', file)
+        const path = resourceId ? resourceId + '/files' : 'photos/' + componentId
+        headers ??= await csrfHeaders()
+        const response = await fetch('/api/v1/resources/' + path, { method: 'POST', headers, body })
+        if (!response.ok) throw new Error()
+        if (!resourceId) resourceId = (await response.json()).id
+      } catch {
+        headers = undefined
+        failed.value = file.name
+        const retry = await new Promise<boolean>(resolve => { decide = resolve })
+        if (retry) continue
+      }
+      remove(0)
+    }
+    return resourceId
+  } finally {
+    dialog.value?.close()
+    failed.value = ''
+  }
+}
+
+defineExpose({ add, clear, upload, queue })
+</script>
+
+<template>
+  <section class="batch">
+    <div class="tools">
+      <strong>{{ standalone ? '上传元件照片' : '附加图片' }}<span v-if="queue.length"> · 待上传 {{ queue.length }} 张</span></strong>
+      <button type="button" class="quiet" :disabled="disabled" @click="picker?.click()">＋ 添加图片</button>
+      <input hidden ref="picker" type="file" multiple accept="image/png,image/jpeg,image/webp" :disabled="disabled"
+        @change="event => {
+          const input = event.target as HTMLInputElement
+          add(Array.from(input.files ?? []))
+          input.value = ''
+        }">
+    </div>
+    <small>可多次选择 JPG、PNG、WebP，每张最多 10 MB。仅保存原图，不参与识别。</small>
+    <p v-if="warning" role="alert">{{ warning }}</p>
+    <div v-if="queue.length" class="thumbnails">
+      <figure v-for="(item, i) in queue" :key="item.url">
+        <a :href="item.url" target="_blank" rel="noopener">
+          <img loading="lazy" :src="item.url" :alt="item.file.name">
+        </a>
+        <button type="button" :disabled="disabled" :aria-label="'移除图片 ' + (i+1)" @click="remove(i)">×</button>
+        <figcaption :title="item.file.name">{{ item.file.name }}</figcaption>
+      </figure>
+    </div>
+    <button v-if="standalone && queue.length" type="button" :disabled="disabled" @click="emit('submit')">上传 {{ queue.length }} 张到技术资料</button>
+    <Teleport to="body">
+    <dialog ref="dialog" aria-label="上传元件图片" @cancel.prevent>
+      <strong>已处理 {{ total - queue.length }} / {{ total }} 张</strong>
+      <progress class="progress progress-primary" :value="total - queue.length" :max="total" />
+      <template v-if="failed">
+        <p role="alert">{{ failed }} 未确认上传成功。请检查图片格式和网络。若响应丢失，重试可能产生重复图片。</p>
+        <div class="tools">
+          <button type="button" @click="decide(false)">跳过此图</button>
+          <button type="button" @click="decide(true)">重试此图</button>
+        </div>
+      </template>
+      <p v-else role="status">{{ queue[0]?.file.name }}</p>
+    </dialog>
+    </Teleport>
+  </section>
+</template>
+
+<style scoped>
+.batch { display:grid; gap:10px; margin-block:12px; padding:16px; background:#f5f8ff; border-radius:14px; min-width:0; overflow-wrap:anywhere }
+.tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.batch small, figcaption { color:var(--muted) }
+.thumbnails { display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:12px; max-height:320px; overflow:auto }
+figure { margin:0; position:relative; min-width:0 }
+figure img { width:100%; height:96px; object-fit:contain; border-radius:10px; background:white }
+figure button { position:absolute; right:4px; top:4px; width:28px; height:28px; min-height:0; padding:0; border-radius:50%; color:white; background:#11254dcc }
+figcaption { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px }
+dialog { margin:auto; width:min(390px,90vw); padding:24px; border:0; border-radius:16px; color:inherit; background:white }
+dialog::backdrop { background:#10224066 }
+progress { margin:14px 0 }
+</style>

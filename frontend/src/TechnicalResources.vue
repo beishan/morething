@@ -3,6 +3,21 @@ import ModuleHeading from './ModuleHeading.vue'
 import { onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import AttachmentList from './AttachmentList.vue'
+import PhotoBatch from './PhotoBatch.vue'
+const photos = ref<InstanceType<typeof PhotoBatch>>()
+const album = ref('')
+
+function uploadPhotos() {
+  void run(async () => {
+    if (!props.componentId) return
+    const id = await photos.value?.upload(props.componentId)
+    if (!id) return
+    keyword.value = query.value = kind.value = selectedKind.value = ''
+    album.value = id
+    openedFiles.value.push(id)
+    await load()
+  })
+}
 
 const props = defineProps<{ componentId?: string }>()
 const labels = {
@@ -123,6 +138,7 @@ onMounted(() => void run(() => load()))
       <button v-if="!formVisible" :disabled="busy" @click="edit()">＋ 添加资料</button>
     </ModuleHeading>
     <h4 v-if="componentId">{{ picking ? '从资料库选择' : '相关技术资料' }}</h4>
+    <PhotoBatch v-if="componentId" v-show="!picking" ref="photos" standalone :disabled="busy" @submit="uploadPhotos" />
     <button v-if="componentId" :disabled="busy" @click="togglePicker">
       {{ picking ? '返回相关资料' : '关联已有资料' }}
     </button>
@@ -162,7 +178,7 @@ onMounted(() => void run(() => load()))
         <p class="body-copy">{{ item.content }}</p>
       </details>
       <p v-if="item.sourceUrl"><a :href="item.sourceUrl" target="_blank" rel="noopener noreferrer">打开资料来源</a></p>
-      <details v-if="!picking" @toggle="event => {
+      <details v-if="!picking" :open="item.id === album" @toggle="event => {
         if ((event.target as HTMLDetailsElement).open && !openedFiles.includes(item.id)) openedFiles.push(item.id)
       }">
         <summary>资料附件</summary>

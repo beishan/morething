@@ -1,5 +1,9 @@
 package com.morething.resource;
 
+import com.morething.file.AttachmentStorage;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import java.io.IOException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -18,9 +22,43 @@ class TechnicalResourceController {
             row.getString("model"), row.getString("content"), row.getString("source_url"));
 
     private final JdbcTemplate jdbc;
+    private final AttachmentStorage storage;
+    private final TransactionTemplate transaction;
 
-    TechnicalResourceController(JdbcTemplate jdbc) {
+    TechnicalResourceController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction) {
         this.jdbc = jdbc;
+        this.storage = storage;
+        this.transaction = transaction;
+    }
+
+    // Create the album, its component link and its first image together.
+    @PostMapping("/photos/{componentId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    TechnicalResource photos(Principal principal, @PathVariable long componentId,
+                             @RequestPart("file") MultipartFile file) throws IOException {
+        long owner = owner(principal);
+        checkComponent(owner, componentId);
+        return storage.store(AttachmentStorage.Collection.TECHNICAL_RESOURCE, file, stored -> {
+            if (!stored.mediaType().startsWith("image/")) {
+                throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+            }
+            return transaction.execute(status -> {
+                TechnicalResource album = jdbc.query("""
+                        INSERT INTO technical_resource (owner_id, title, kind, model)
+                        SELECT owner_id, left(name, 153) || ' · 照片', 'PHOTOS', model
+                        FROM component WHERE owner_id = ? AND id = ?
+                        RETURNING id, title, kind, model, content, source_url
+                        """, RESOURCE_ROW, owner, componentId).stream().findFirst().orElseThrow(TechnicalResourceController::missing);
+                long id = Long.parseLong(album.id());
+                jdbc.update("INSERT INTO component_resource (owner_id, component_id, resource_id) VALUES (?, ?, ?)",
+                        owner, componentId, id);
+                jdbc.update("""
+                        INSERT INTO technical_resource_file (owner_id, resource_id, storage_key, name, media_type, size_bytes)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """, owner, id, stored.key(), stored.name(), stored.mediaType(), stored.sizeBytes());
+                return album;
+            });
+        });
     }
 
     @GetMapping

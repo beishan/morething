@@ -7,6 +7,8 @@ import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
 import ModuleHeading from './ModuleHeading.vue'
 import ComponentDetail from './ComponentDetail.vue'
+import PhotoBatch from './PhotoBatch.vue'
+const manualPhotos = ref<InstanceType<typeof PhotoBatch>>()
 import Glyph from './Glyph.vue'
 import type { InventoryProfile as Profile, InventoryItem as Item } from './inventory'
 
@@ -149,6 +151,7 @@ async function save() {
     })
     if (!response.ok) throw new Error()
     const saved: Item = await response.json()
+    if (await manualPhotos.value?.upload(saved.id)) resourceRevision.value++
     emit('updated', saved)
     if (id) items.value = items.value.map(item => item.id === id ? saved : item)
     else {
@@ -192,7 +195,7 @@ async function save() {
       <DatasheetImport :target="importing === 'new' ? undefined : importing"
         @busy="value => importBusy = value" @close="importing = null; adding = false; importBusy = false" @saved="afterImport" />
     </div>
-    <form class="profile" v-if="creating || selected" @submit.prevent="save">
+    <form class="profile" v-if="adding || selected" v-show="creating || selected" @submit.prevent="save">
       <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
       <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
       <label>型号<input v-model="form.model" maxlength="160" :disabled="busy"></label>
@@ -214,6 +217,7 @@ async function save() {
           @click="form.parameters.push({ name: '', value: '', unit: '' })">＋ 添加参数</button>
       </fieldset>
       <label class="wide">规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
+      <PhotoBatch class="wide" ref="manualPhotos" :disabled="busy" />
       <div class="actions">
         <button :disabled="busy || !form.name.trim()" type="submit">保存档案</button>
         <button :disabled="busy" type="button" @click="closeForm">取消</button>

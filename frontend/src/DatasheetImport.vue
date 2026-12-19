@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import ArchiveMerge from './ArchiveMerge.vue'
+import PhotoBatch from './PhotoBatch.vue'
+const photos = ref<InstanceType<typeof PhotoBatch>>()
 import { compareSpecs, type Decision, type Rules } from './merge'
 import AutoVision from './AutoVision.vue'
 import VisionOptions from './VisionSettings.vue'
@@ -129,10 +131,11 @@ const root = ref<HTMLElement>()
 onMounted(() => document.addEventListener('paste', pasteImage))
 function pasteImage(event: ClipboardEvent) {
   if (!root.value?.getClientRects().length) return
-  const image = event.clipboardData?.files[0]
-  if (!image?.type.startsWith('image/') || disabled.value) return
+  const images = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
+  if (!images.length || disabled.value || stage.value === 3) return
   event.preventDefault()
-  void select(image)
+  if (stage.value === 2) photos.value?.add(images)
+  else void select(images[0], images.slice(1))
 }
 
 function selectText() {
@@ -170,8 +173,17 @@ function retry() {
   void select(file)
 }
 
-async function select(selected?: File) {
+async function select(selected?: File, extras: File[] = []) {
   if (!selected || disabled.value) return
+  const documents = [selected, ...extras].filter(f => /\.(pdf|txt|md|json)$/i.test(f.name) || f.type === 'application/pdf')
+  if (documents.length > 1) {
+    error.value = '一次只能整理一份文档，可同时选择多张图片'
+    return
+  }
+  if (documents.length && documents[0] !== selected) {
+    extras = [selected, ...extras].filter(f => f !== documents[0])
+    selected = documents[0]
+  }
   if (sheet.value && !window.confirm('重新整理将替换当前草稿，继续吗？')) return
   parsing.value = true
   error.value = ''
@@ -217,6 +229,7 @@ async function select(selected?: File) {
       status.value = await assist(draft.sheet, lines, signal).catch(() => '本机 AI 未能完成，已用文本规则提取')
     }
     controller.signal.throwIfAborted()
+    const replacing = file !== selected
     file = selected
     key = requestKey()
     preview.value = false
@@ -236,6 +249,9 @@ async function select(selected?: File) {
     autoBusy.value = !!nextPlan
     setDraft(draft)
     step(2)
+    await nextTick()
+    if (replacing) photos.value?.clear()
+    if (extras.length) photos.value?.add(extras)
   } catch (failure) {
     status.value = ''
     error.value = failure instanceof Error ? failure.message : '读取失败，请重新选择'
@@ -289,7 +305,9 @@ async function save() {
       return
     }
     if (!response.ok) throw new Error()
-    emit('saved', (await response.json()).componentId)
+    const result = await response.json()
+    await photos.value?.upload(result.componentId, result.resourceId)
+    emit('saved', result.componentId)
   } catch {
     error.value = '无法确认入库结果，请检查登录状态、字段及资料正文长度（最多 3 万字）后重试'
   } finally {
@@ -318,10 +336,10 @@ async function save() {
       </div>
       <div v-if="sourceMode === 'file'" class="picker">
         <label>选择原始资料
-          <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json"
+          <input type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json"
             :disabled="disabled" @change="event => {
               const input = event.target as HTMLInputElement
-              select(input.files?.[0])
+              select(input.files?.[0], Array.from(input.files ?? []).slice(1))
               input.value = ''
             }">
         </label>
@@ -332,7 +350,7 @@ async function save() {
             select(input.files?.[0])
             input.value = ''
           }">
-        <small tabindex="0">可在这里粘贴截图。每次一份，JPG、PNG、WebP、PDF 最大 10 MB；UTF-8 TXT、MD、JSON 最大 200 KB。</small>
+        <small tabindex="0">可多选或粘贴截图。优先整理文档，否则整理第一张图，其余图片一起归档。JPG、PNG、WebP、PDF 每份最多 10 MB，UTF-8 TXT、MD、JSON 最多 200 KB。</small>
       </div>
       <div v-else class="paste">
         <label>商品说明或标准 JSON
@@ -398,6 +416,7 @@ async function save() {
             <button :disabled="locked || !prepared.trim()" @click="applyProduct">载入标准草稿</button>
           </details>
         </template>
+        <PhotoBatch ref="photos" :disabled="locked" @change="checked = false" />
         <Reader v-if="preview" :url="url" :name="title" @close="preview = false" />
         <AutoVision :key="'ai-' + key" v-if="sheet && plan" :file="file" :sheet="sheet" :plan="plan" :disabled="saving"
           @busy="value => autoBusy = value" @update="updateDraft" />
@@ -493,6 +512,7 @@ async function save() {
             <button type="button" class="quiet" :disabled="saving" @click="step(2)">返回修改</button>
           </div>
           <p>型号 {{ sheet.model || '未填写' }} · {{ sheet.parameters.length }} 项参数 · {{ sheet.pins.length }} 个引脚</p>
+          <p v-if="photos?.queue.length">主资料与 {{ photos.queue.length }} 张附图将保存至同一份技术资料。上传完成前请勿离开。</p>
           <p v-if="target && (target.model !== sheet.model || target.packageType !== sheet.packageType)" class="warn">
             型号或封装与已有档案不一致，请核对适用版本。
           </p>
