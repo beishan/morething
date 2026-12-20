@@ -39,14 +39,14 @@ EOF
 stack() { docker compose -p "$project" --env-file "$file" -f docker/docker-compose.yml "$@"; }
 if [[ "$mode" == bootstrap-test ]]; then
     # Exercise both a fresh DB and a migrated DB after an interrupted first deployment.
-    write_config smoketest short-test
+    write_config smoketest x7q2z
     expect_rejection() {
         local output
         if output=$(bash scripts/deploy.sh deploy "$file" 2>&1); then
             echo 'Unexpected success with invalid initial password' >&2
             exit 1
         fi
-        [[ "$output" == *'MORETHING_BOOTSTRAP_PASSWORD'* && "$output" != *short-test* && "$output" != *"$database_password"* ]]
+        [[ "$output" == *'MORETHING_BOOTSTRAP_PASSWORD'* && "$output" != *x7q2z* && "$output" != *"$database_password"* ]]
         [[ -z "$(stack ps -aq frontend)" ]]
     }
     expect_rejection

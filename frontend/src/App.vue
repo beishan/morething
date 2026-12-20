@@ -4,6 +4,7 @@ import type { DashboardModule } from './detail'
 import ProjectTasks from './ProjectTasks.vue'
 import Dashboard from './Dashboard.vue'
 import Glyph from './Glyph.vue'
+import PasswordDialog from './PasswordDialog.vue'
 import StackArt from './StackArt.vue'
 import IdeaInbox from './IdeaInbox.vue'
 import ProjectList from './ProjectList.vue'
@@ -169,6 +170,7 @@ onMounted(() => {
           <div class="min-w-0 grow">
             <strong class="block truncate">{{ account.displayName }}</strong>
             <small>{{ account.timeZone }}</small>
+            <PasswordDialog :key="account.id" :username="account.username" />
           </div>
           <button class="btn btn-ghost btn-square" aria-label="退出登录" title="退出登录" :disabled="submitting" @click="changeSession('logout')">
             <Glyph name="exit"/>

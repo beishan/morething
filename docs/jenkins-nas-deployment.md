@@ -64,7 +64,7 @@ rollback
 从 [环境文件模板](../.env.example) 复制到安全位置，在 Jenkins 任务可访问的凭据域中创建 **Secret file**，ID 为 `morething-production-env`。保存 UTF-8 LF 文本，不要提交或粘贴到构建参数中。该文件交给 Docker Compose 读取，不作为 shell 脚本执行。
 
 - POSTGRES_USER 首次可用 morething。POSTGRES_PASSWORD 设置独立随机口令。已有数据库沿用原值，修改环境文件不会自动修改库内密码。
-- 空库填写 MORETHING_BOOTSTRAP_USERNAME 和独立的 MORETHING_BOOTSTRAP_PASSWORD。账号 3–64 个字母、数字、点、下划线或连字符，密码至少 12 字符且不超过 72 个 UTF-8 字节。含 $ 或 # 的值使用 Compose 单引号字面量。首次登录成功后清空这两项，更新凭据并重新 deploy。已有账户不会被初始化参数重置。
+- 空库填写 MORETHING_BOOTSTRAP_USERNAME 和独立的 MORETHING_BOOTSTRAP_PASSWORD。账号 3–64 个字母、数字、点、下划线或连字符，密码不能全为空白，至少 6 个字符且不超过 72 个 UTF-8 字节。含 $ 或 # 的值使用 Compose 单引号字面量。首次登录成功后清空这两项，更新凭据并重新 deploy。已有账户不会被初始化参数重置。
 - 仅 NAS 本机反代时保留 FRONTEND_BIND=127.0.0.1，NAS_HOST 留空。需要局域网直连时将 FRONTEND_BIND 改成 NAS 实际局域网 IPv4，选择空闲的 FRONTEND_PORT，并用 NAS 防火墙限制访问。NAS_HOST 可填相同 IP。Jenkins 容器内的 127.0.0.1 指向自身。使用 HTTPS 入口时设置 MORETHING_SECURE_COOKIE=true，并为反代放行 11 MB 请求体和至少 115 秒上游读取超时。若使用已有 MORETHING_HEALTH_URL，应指向返回就绪 JSON 的固定地址，NAS_HOST 优先。
 - 在 Jenkins 任务「配置 → 参数化构建过程 → 添加参数 → 字符串参数」中添加 `NAS_DATA_PATH`，保存后在「Build with Parameters」填写。可以将本机实际路径设为任务默认值。使用正斜杠，不加引号，不带末尾反斜杠。只允许可信人员修改发布参数。留空时沿用生产凭据的 `MORETHING_FILES_VOLUME`，若凭据为空或仍写着 `manual_files`，发布会停止并提示填写路径。
 - 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授权给后端用户、主组或生产凭据中的附加组 `MORETHING_DATA_GID`（默认 10001）。不要用 Jenkins 工作区或公开共享目录。缺目录或权限不足会阻止发布。路径切换时先检查旧附件，见下方迁移说明。

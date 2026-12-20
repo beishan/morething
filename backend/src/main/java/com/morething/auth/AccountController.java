@@ -5,6 +5,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
@@ -13,8 +15,26 @@ import java.security.Principal;
 class AccountController {
     private final JdbcTemplate jdbc;
 
-    AccountController(JdbcTemplate jdbc) {
+    private final PasswordService passwords;
+
+    AccountController(JdbcTemplate jdbc, PasswordService passwords) {
         this.jdbc = jdbc;
+        this.passwords = passwords;
+    }
+
+    @PutMapping("/api/v1/me/password")
+    ResponseEntity<Void> changePassword(Principal principal, @RequestBody PasswordChange change) {
+        if (!BootstrapCredentials.validPassword(change.newPassword()) || change.currentPassword() == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (!passwords.change(principal.getName(), change.currentPassword(), change.newPassword())) {
+            return ResponseEntity.status(409).build();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    record PasswordChange(String currentPassword, String newPassword) {
+        @Override public String toString() { return "PasswordChange[redacted]"; }
     }
 
     @GetMapping("/api/v1/auth/csrf")
