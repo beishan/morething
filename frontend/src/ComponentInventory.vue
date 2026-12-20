@@ -20,15 +20,18 @@ const query = ref('')
 const low = ref(false)
 const items = ref<Item[]>([])
 const current = ref<Item>()
-const page = ref<'list'|'detail'|'categories'|'editor'|'import'|'settings'>('list')
+const page = ref<'list'|'detail'|'categories'|'import'|'settings'>('list')
 const stockFirst = ref(false)
 const showingStock = ref(false)
 const titles = computed(() => ({
   list: '元器件与库存', detail: showingStock.value ? '库存调整与流水' : '元件详情',
-  editor: editing.value ? '编辑元器件' : '新增元器件', categories: '分类与参数模板',
+  categories: '分类与参数模板',
   import: '从原始资料整理', settings: '库存设置',
 }))
+const modalOpen = ref(false)
 const editing = ref(false)
+const lastCreated = ref('')
+const editRevision = ref(0)
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -93,7 +96,6 @@ function search(name = filter.value) {
   void run(() => list())
 }
 function back() {
-  if (page.value === 'editor' && editing.value && current.value) return inspect(current.value.id)
   show('list')
   current.value = undefined
   void run(async () => {
@@ -119,16 +121,28 @@ function inspect(id: string, imported = false, stock = false) {
 function editor(edit = false, name = filter.value) {
   initial.value = name
   editing.value = edit
-  show('editor')
+  modalOpen.value = true
+}
+function closeEditor(partialId?: string) {
+  modalOpen.value = false
+  if (partialId) inspect(partialId)
 }
 function saved(item: Item) {
-  if (!editing.value) { filter.value = keyword.value = query.value = ''; low.value = false }
-  stockFirst.value = false
-  current.value = item
+  modalOpen.value = false
+  if (editing.value) {
+    stockFirst.value = showingStock.value
+    editRevision.value++
+  }
   syncItem(item)
   emit('updated', item)
-  show('detail')
-  message.value = '元件已保存'
+  lastCreated.value = editing.value ? '' : item.id
+  message.value = editing.value ? '元件已更新' : '已新增「' + item.name + '」'
+  if (page.value === 'list') {
+    void run(async () => {
+      await workspace()
+      await list()
+    })
+  }
 }
 function changeView(cards: boolean) {
   void run(async () => {
@@ -157,7 +171,11 @@ onMounted(back)
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="back">重新读取</button></p>
-    <p v-if="message" role="status">{{ message }}</p>
+    <p v-if="message" role="status">{{ message }}
+      <button v-if="lastCreated && page !== 'detail'" class="quiet" :disabled="busy" @click="inspect(lastCreated)">查看详情 →</button>
+    </p>
+    <ComponentEditor v-if="modalOpen" :cats="cats" :initial="initial" :item="editing ? current : undefined"
+      @saved="saved" @cancel="closeEditor" />
     <div v-if="page === 'settings'" class="surface">
       <button class="quiet" @click="back">← 返回元件库</button>
       <ComponentAccess /><VisionSettings standalone :disabled="busy" />
@@ -168,9 +186,7 @@ onMounted(back)
       <DatasheetImport :target="current"
         @close="current ? show('detail') : back()" @saved="id => inspect(id,true)" />
     </div>
-    <ComponentEditor v-else-if="page === 'editor'" :cats="cats" :initial="initial" :item="editing ? current : undefined"
-      @saved="saved" @cancel="back" />
-    <ComponentDetail v-else-if="page === 'detail' && current" :key="current.id" :direct="!!entryId" :item="current" :stock-first="stockFirst"
+    <ComponentDetail v-else-if="page === 'detail' && current" :key="current.id + '-' + editRevision" :direct="!!entryId" :item="current" :stock-first="stockFirst"
       @stock="active => showingStock = active" @edit="editor(true)" @back="back" @link="show('import')" @updated="item => { syncItem(item); emit('updated', item) }" />
     <div v-else-if="!entryId" class="inv-layout">
       <div class="surface inv-tree">

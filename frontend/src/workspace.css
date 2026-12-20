@@ -2,9 +2,10 @@
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source "./App.vue";
 @source "./Dashboard.vue";
+@source "./ComponentEditor.vue";
 @plugin "daisyui" {
   themes: light --default;
-  include: button, card, input;
+  include: button, card, input, modal, tab, select, textarea, fileinput;
 }
 
 :root {

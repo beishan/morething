@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, type Directive } from 'vue'
 import { fillParagraph, imagePath, plain, runsOf, saveNote, type Block, type DocumentInfo, type TextBlock } from './richNote'
 import RichNoteView from './RichNoteView.vue'
 
+const emit = defineEmits<{ modified: [] }>()
 const props = defineProps<{ label: string; disabled: boolean; initial?: Block[] | null; content?: string; id?: string }>()
 const paragraph = (text = ''): TextBlock => ({ type: 'paragraph', runs: text ? [{ text }] : [] })
 let seq = 0
@@ -32,6 +33,7 @@ function remember() {
   if (textElement()?.contains(range.commonAncestorContainer)) savedRange = range.cloneRange()
 }
 function sync(el: HTMLElement, b: TextBlock) {
+  emit('modified')
   b.runs = el.textContent ? runsOf(el) : []
   remember()
 }
@@ -84,6 +86,7 @@ function insert(parts: Block[]) {
     blocks.value.splice(--i, 1)
   }
   savedRange = null
+  emit('modified')
   const more = parts.map(keyed)
   if (tail || (i === blocks.value.length && !('runs' in parts[parts.length - 1]))) more.push(keyed(tail || paragraph()))
   blocks.value.splice(i, 0, ...more)
@@ -143,11 +146,13 @@ function tableFrom(text: string, cell?: string) {
   const columns = Math.max(rows[0].length, width)
   for (const row of rows) while (row.length < columns) row.push('')
   matrix.forEach((row,i) => row.forEach((v,j) => rows[r+i][c+j] = v))
+  emit('modified')
   if (!cell) insert([{ type: 'table', rows }])
 }
 function removeCells(rows: string[][], index: number, column: boolean) {
   const cells = column ? rows.map(row => row[index]) : rows[index]
   if (cells.some(cell => cell.trim()) && !confirm(column ? '删除这列及其内容？' : '删除这行及其内容？')) return
+  emit('modified')
   if (column) rows.forEach(row => row.splice(index, 1))
   else rows.splice(index, 1)
 }
@@ -157,6 +162,7 @@ function dispose(b: Block) {
 function remove(i: number) {
   const b = blocks.value[i]
   if ((plain(b).trim() || b.type === 'image') && !confirm('从正文移除此内容块？已保存的图片仍保留在资料附件中。')) return
+  emit('modified')
   dispose(b)
   blocks.value.splice(i, 1)
   if (!blocks.value.length) blocks.value.push(keyed(paragraph()))
@@ -164,6 +170,7 @@ function remove(i: number) {
   void focus(Math.min(i, blocks.value.length - 1))
 }
 function move(i: number, by: number) {
+  emit('modified')
   blocks.value.splice(i + by, 0, ...blocks.value.splice(i, 1))
   select(i + by)
 }
@@ -234,8 +241,8 @@ defineExpose({ save, hasContent: () => blocks.value.some(b => b.type === 'image'
                 </td></tr>
               </tbody></table>
             </div>
-            <button type="button" :disabled="b.rows.length >= 100" @click="b.rows.push(b.rows[0].map(() => ''))">＋ 行</button>
-            <button type="button" :disabled="b.rows[0].length >= 16" @click="b.rows.forEach(row => row.push(''))">＋ 列</button>
+            <button type="button" :disabled="b.rows.length >= 100" @click="emit('modified'); b.rows.push(b.rows[0].map(() => ''))">＋ 行</button>
+            <button type="button" :disabled="b.rows[0].length >= 16" @click="emit('modified'); b.rows.forEach(row => row.push(''))">＋ 列</button>
             <small>可粘贴电子表格单元格</small>
           </div>
           <div v-if="active === i && (blocks.length > 1 || !('runs' in b))" class="reorder" @mousedown.prevent>
