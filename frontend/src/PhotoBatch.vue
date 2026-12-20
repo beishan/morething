@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import { sourceKind } from './productSource'
 
-defineProps<{ disabled: boolean; standalone?: boolean }>()
+const props = defineProps<{ disabled: boolean; standalone?: boolean }>()
 const emit = defineEmits<{ submit: []; change: [] }>()
+const panel = ref<HTMLElement>()
+const reading = ref(false)
 const picker = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const queue = ref<{ file: File; url: string }[]>([])
@@ -12,6 +14,48 @@ const warning = ref('')
 const total = ref(0)
 const failed = ref('')
 let decide: (retry: boolean) => void
+
+function available() {
+  const el = panel.value
+  if (!el?.getClientRects().length || props.disabled || dialog.value?.open) return false
+  const owner = el.closest('dialog[open]')
+  const active = document.activeElement?.closest('dialog[open]')
+  return active ? owner === active : !!owner || !document.querySelector('dialog[open]')
+}
+
+function paste(event: ClipboardEvent) {
+  if (event.defaultPrevented || !available() || reading.value) return
+  if (event.target instanceof Element && event.target.closest('.rich, [contenteditable="true"]')) return
+  const images = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'))
+  if (!images.length) return
+  event.preventDefault()
+  add(images)
+}
+
+async function readImages() {
+  if (!available() || reading.value) return
+  reading.value = true
+  warning.value = ''
+  try {
+    const images: File[] = []
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find(t => /^image\/(png|jpeg|webp)$/.test(t))
+      if (!type) continue
+      const blob = await item.getType(type)
+      images.push(new File([blob], `粘贴图片-${Date.now()}-${images.length + 1}.${type.slice(6)}`, { type }))
+    }
+    if (!available()) return
+    if (images.length) add(images)
+    else warning.value = '剪贴板中没有 JPG、PNG 或 WebP 图片，请先复制图片或截图。'
+  } catch {
+    warning.value = '无法读取剪贴板，请按 Ctrl+V 或 ⌘V 粘贴，或选择图片文件。'
+  } finally {
+    reading.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('paste', paste))
+onBeforeUnmount(() => document.removeEventListener('paste', paste))
 
 function add(files: File[]) {
   const rejected: string[] = []
@@ -25,7 +69,7 @@ function add(files: File[]) {
     }
   }
   warning.value = rejected.length ? '未加入（请检查格式或大小）' + rejected.join('、') : ''
-  emit('change')
+  if (files.length > rejected.length) emit('change')
 }
 
 function remove(index: number) {
@@ -78,10 +122,15 @@ defineExpose({ add, clear, upload, queue })
 </script>
 
 <template>
-  <section class="batch">
+  <section ref="panel" class="batch">
     <div class="tools">
-      <strong>{{ standalone ? '上传元件照片' : '附加图片' }}<span v-if="queue.length"> · 待上传 {{ queue.length }} 张</span></strong>
-      <button type="button" class="quiet" :disabled="disabled" @click="picker?.click()">＋ 添加图片</button>
+      <strong aria-live="polite">{{ standalone ? '上传元件照片' : '附加图片' }}<span v-if="queue.length"> · 待上传 {{ queue.length }} 张</span></strong>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-ghost text-primary" :disabled="disabled" @click="picker?.click()">＋ 添加图片</button>
+        <button type="button" class="btn btn-sm btn-primary" :disabled="disabled || reading" @click="readImages">
+          {{ reading ? '正在读取…' : '粘贴图片' }}
+        </button>
+      </div>
       <input hidden ref="picker" type="file" multiple accept="image/png,image/jpeg,image/webp" :disabled="disabled"
         @change="event => {
           const input = event.target as HTMLInputElement
@@ -89,7 +138,7 @@ defineExpose({ add, clear, upload, queue })
           input.value = ''
         }">
     </div>
-    <small>可多次选择 JPG、PNG、WebP，每张最多 10 MB。仅保存原图，不参与识别。</small>
+    <small>可按 Ctrl+V 或 ⌘V 粘贴截图。支持 JPG、PNG、WebP，每张最多 10 MB。仅保存原图，不参与识别。</small>
     <p v-if="warning" role="alert">{{ warning }}</p>
     <div v-if="queue.length" class="thumbnails">
       <figure v-for="(item, i) in queue" :key="item.url">

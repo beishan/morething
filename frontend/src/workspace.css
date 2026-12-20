@@ -5,6 +5,7 @@
 @source "./ComponentEditor.vue";
 @source "./ComponentCategories.vue";
 @source "./CategoryDialog.vue";
+@source "./PhotoBatch.vue";
 @plugin "daisyui" {
   themes: light --default;
   include: button, card, input, modal, tab, select, textarea, fileinput;

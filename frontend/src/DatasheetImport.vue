@@ -130,12 +130,11 @@ async function recognizeProduct() {
 const root = ref<HTMLElement>()
 onMounted(() => document.addEventListener('paste', pasteImage))
 function pasteImage(event: ClipboardEvent) {
-  if (!root.value?.getClientRects().length) return
+  if (stage.value !== 1 || disabled.value || event.defaultPrevented || !root.value?.getClientRects().length) return
   const images = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
-  if (!images.length || disabled.value || stage.value === 3) return
+  if (!images.length) return
   event.preventDefault()
-  if (stage.value === 2) photos.value?.add(images)
-  else void select(images[0], images.slice(1))
+  void select(images[0], images.slice(1))
 }
 
 function selectText() {
