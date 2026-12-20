@@ -3,6 +3,8 @@
 @source "./App.vue";
 @source "./Dashboard.vue";
 @source "./ComponentEditor.vue";
+@source "./ComponentCategories.vue";
+@source "./CategoryDialog.vue";
 @plugin "daisyui" {
   themes: light --default;
   include: button, card, input, modal, tab, select, textarea, fileinput;
