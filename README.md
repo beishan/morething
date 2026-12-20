@@ -104,7 +104,7 @@ mvn -f backend/pom.xml verify
 正文可以留空。图片支持原图预览，PDF 可下载。Jenkins 发布和回退时用字符串参数
 `NAS_DATA_PATH` 指定 NAS 宿主机已有的附件目录绝对路径。留空时读取生产凭据的 `MORETHING_FILES_VOLUME`，没有可用路径会停止发布。
 其中 `manual-files` 存商品说明书附件，`technical-files` 存元件图片及技术资料。首次使用需准备目录及权限。可在 Jenkins 设置 `PUID`、`PGID` 匹配 NAS 用户和主组，新部署默认 `1000:1001`。已有绑定目录的实例在两项都留空时沿用原容器的数字身份。
-已有命名卷先按[旧附件迁移说明](docs/jenkins-nas-deployment.md#旧附件迁移到-nas-目录)停写、备份和校验。
+从正在运行的旧挂载切换时，若目录和数据库都没有附件，直接执行 deploy 即可，旧存储保留。有原件时按[旧附件迁移说明](docs/jenkins-nas-deployment.md#旧附件迁移到-nas-目录)停写、备份和校验。
 本地单独使用基础 Compose 配置仍默认写入命名卷，请勿在生产 NAS 用本地启动命令替换现有服务。
 备份时同时保留数据库和附件目录。
 

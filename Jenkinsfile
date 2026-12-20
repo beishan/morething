@@ -54,6 +54,7 @@ node {
                     docker compose config --help | grep -q -- --environment
                     docker compose up --help | grep -q -- --wait-timeout
                     bash -n scripts/deploy.sh
+                    bash -n scripts/empty-attachments.sh
                     bash -n scripts/nas-files.sh
                     bash -n scripts/nas-path.sh
                     sh -n scripts/check-nas-access.sh

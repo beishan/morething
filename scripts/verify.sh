@@ -56,6 +56,20 @@ if [[ "$mode" == bootstrap-test ]]; then
 fi
 write_config smoketest "$(random_hex 16)"
 bash scripts/deploy.sh deploy "$file"
+(
+    source scripts/empty-attachments.sh
+    compose() { stack "$@"; }
+    gid=10001
+    test_backend=$(stack ps -q backend)
+    attachments_empty "$test_backend"
+    stack exec -T backend sh -ec 'mkdir -p /app/data/technical-files; touch /app/data/technical-files/.verify-orphan'
+    if attachments_empty "$test_backend"; then
+        echo '未登记的原件不能视为空目录' >&2
+        exit 1
+    fi
+    stack exec -T backend rm /app/data/technical-files/.verify-orphan
+    attachments_empty "$test_backend"
+)
 if [[ "$mode" == bootstrap-test ]]; then
     write_config '' ''
     bash scripts/deploy.sh deploy "$file"

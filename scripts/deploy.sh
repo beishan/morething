@@ -157,17 +157,27 @@ if [[ "$volume" != manual_files ]]; then
             exit 1
         }
 fi
+empty_candidate=
 if [[ -n "$previous_backend" ]]; then
-    previous_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$(compose ps -q backend)")
+    running=$(compose ps -q backend)
+    previous_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$running")
     expected=${volume%/}
     if [[ "$volume" == manual_files ]]; then expected="${project}_manual_files"; fi
-    [[ "$expected" == "$previous_mount" ]] || { echo '附件挂载与运行实例不同，请先按 NAS 部署文档停写、备份并迁移' >&2; exit 1; }
+    if [[ "$expected" != "$previous_mount" ]]; then
+        [[ "$action" == deploy && "$project" == morething && -n "$previous_mount" ]] || {
+            echo '附件挂载不同或缺失，已取消操作。' >&2; exit 1;
+        }
+        empty_candidate=$running
+    fi
 elif [[ "$project" == morething ]]; then
     # A stopped or removed backend must not bypass the old volume check.
     stopped=$(compose ps -aq backend)
     if [[ -n "$stopped" ]]; then
         old_bind=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/app/data") (eq .Type "bind")}}{{.Source}}{{end}}{{end}}' "$stopped")
-        [[ -z "$old_bind" || "$old_bind" == "${volume%/}" ]] || { echo '已停止的后端使用其他附件目录，请核对 NAS 路径。' >&2; exit 1; }
+        if [[ -n "$old_bind" && "$old_bind" != "${volume%/}" ]]; then
+            [[ "$action" == deploy ]] || { echo '回退不能更换附件目录。' >&2; exit 1; }
+            empty_candidate=$stopped
+        fi
     fi
     legacy=$(docker volume ls -q --filter 'name=^morething_manual_files$')
     if [[ "$legacy" == morething_manual_files ]]; then
@@ -188,6 +198,10 @@ saved_frontend="$project-frontend:before-update"
 if [[ -n "$previous_backend" && -n "$previous_frontend" ]]; then
     docker image tag "$previous_backend" "$saved_backend"
     docker image tag "$previous_frontend" "$saved_frontend"
+fi
+if [[ -n "$empty_candidate" ]]; then
+    source scripts/empty-attachments.sh
+    switch_empty_mount "$empty_candidate"
 fi
 if start_app; then
     if [[ -n "$previous_backend" && -n "$previous_frontend" && "$action" == deploy ]]; then

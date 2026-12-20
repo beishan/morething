@@ -67,7 +67,7 @@ rollback
 - 空库填写 MORETHING_BOOTSTRAP_USERNAME 和独立的 MORETHING_BOOTSTRAP_PASSWORD。账号 3–64 个字母、数字、点、下划线或连字符，密码至少 12 字符且不超过 72 个 UTF-8 字节。含 $ 或 # 的值使用 Compose 单引号字面量。首次登录成功后清空这两项，更新凭据并重新 deploy。已有账户不会被初始化参数重置。
 - 仅 NAS 本机反代时保留 FRONTEND_BIND=127.0.0.1，NAS_HOST 留空。需要局域网直连时将 FRONTEND_BIND 改成 NAS 实际局域网 IPv4，选择空闲的 FRONTEND_PORT，并用 NAS 防火墙限制访问。NAS_HOST 可填相同 IP。Jenkins 容器内的 127.0.0.1 指向自身。使用 HTTPS 入口时设置 MORETHING_SECURE_COOKIE=true，并为反代放行 11 MB 请求体和至少 115 秒上游读取超时。若使用已有 MORETHING_HEALTH_URL，应指向返回就绪 JSON 的固定地址，NAS_HOST 优先。
 - 在 Jenkins 任务「配置 → 参数化构建过程 → 添加参数 → 字符串参数」中添加 `NAS_DATA_PATH`，保存后在「Build with Parameters」填写。可以将本机实际路径设为任务默认值。使用正斜杠，不加引号，不带末尾反斜杠。只允许可信人员修改发布参数。留空时沿用生产凭据的 `MORETHING_FILES_VOLUME`，若凭据为空或仍写着 `manual_files`，发布会停止并提示填写路径。
-- 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授权给后端用户、主组或生产凭据中的附加组 `MORETHING_DATA_GID`（默认 10001）。不要用 Jenkins 工作区或公开共享目录。缺目录、权限不足或运行实例路径不同都会阻止发布。旧附件卷按下节迁移。
+- 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授权给后端用户、主组或生产凭据中的附加组 `MORETHING_DATA_GID`（默认 10001）。不要用 Jenkins 工作区或公开共享目录。缺目录或权限不足会阻止发布。路径切换时先检查旧附件，见下方迁移说明。
 
 ### 排查附件目录权限
 
@@ -90,7 +90,9 @@ docker logs --tail 300 morething-backend-1 2>&1 | grep -Fq 'Bootstrap requires' 
 
 ### 旧附件迁移到 NAS 目录
 
-只适用于使用 `morething_manual_files` 的旧实例。全新部署和已使用同一 NAS 路径的实例跳过本节。不要删除旧卷。先核对后端 `/app/data` 当前挂载、附件数量及可用空间。准备专用空目录，并在发版时填入同一绝对路径。维护期间禁止并行发布。
+**没有上传过附件时可直接选择 deploy。** 运行中的旧挂载与目标路径不同时，先只读检查旧目录和两张附件表。空子目录、已有账号、元件和库存不影响切换。检查通过后自动停止旧后端并复查，复查失败会尝试重启原容器。不会删除旧卷。检查失败或发现原件、附件记录时停止自动切换。rollback 不提供空挂载切换。
+
+下列复制步骤只适用于使用 `morething_manual_files` 且已有原件的旧实例。全新部署和已使用同一 NAS 路径的实例跳过本节。不要删除旧卷。先核对后端 `/app/data` 当前挂载、附件数量及可用空间。准备专用空目录，并在发版时填入同一绝对路径。维护期间禁止并行发布。
 
 1. 暂停业务写入，停止 MoreThing 前端和后端并保留容器，数据库继续运行。按第 4 节备份数据库和旧卷。在能连接同一 NAS Docker 的受信任节点进入仓库根目录。
 2. 使用以下命令复制再校验。请把示例 PUID、PGID 和第三个参数（附加组）换成发版使用的数字。该身份须能读取旧卷、写入目标目录。脚本从已停止的后端获取镜像，只读挂载源卷，仅处理 `manual-files` 和 `technical-files` 中的原件。复制不会覆盖已有文件。重复执行时校验已有文件，遇到内容不符、不可读或符号链接会中止。检查报告的文件数与旧卷一致。
