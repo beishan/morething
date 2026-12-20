@@ -11,7 +11,9 @@ def runCase(Map inputs, boolean hasScm) {
     config.setVariable('git', { options -> checkouts.add(options) })
     config.setVariable('file', { options -> options })
     config.setVariable('deleteDir', { -> })
-    ['timeout', 'retry', 'withEnv'].each { key ->
+    def settings = []
+    config.setVariable('withEnv', { options, fn -> settings.addAll(options.collect { it.toString() }); fn() })
+    ['timeout', 'retry'].each { key ->
         config.setVariable(key, { options, fn -> fn() })
     }
     config.setVariable('node', { fn -> fn() })
@@ -22,6 +24,8 @@ def runCase(Map inputs, boolean hasScm) {
     new GroovyShell(config).evaluate(new File('Jenkinsfile'))
 
     def action = inputs.ACTION ?: 'verify'
+    assert settings.findAll { it.startsWith('NAS_DATA_PATH=') } ==
+        (action == 'verify' ? [] : ['NAS_DATA_PATH=' + (inputs.NAS_DATA_PATH ?: '').trim()])
     assert checkouts.size() == 1
     if (hasScm && !inputs.GIT_CREDENTIALS_ID) {
         assert checkouts.first() == 'configured-scm'
@@ -39,6 +43,7 @@ def runCase(Map inputs, boolean hasScm) {
 
 runCase([:], false)
 for (action in ['verify', 'deploy', 'rollback']) {
+    runCase([ACTION: action, NAS_DATA_PATH: ' /volume2/我的资料/More Thing '], false)
     runCase([ACTION: action], false)
     runCase([ACTION: action], true)
     runCase([ACTION: action, GIT_CREDENTIALS_ID: 'example-ssh'], false)

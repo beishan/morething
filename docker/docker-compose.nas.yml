@@ -3,7 +3,7 @@ services:
   backend:
     volumes:
       - type: bind
-        source: ${MORETHING_FILES_VOLUME:-/vol1/docker/morething/data}
+        source: ${MORETHING_FILES_VOLUME:?Set NAS_DATA_PATH in Jenkins or MORETHING_FILES_VOLUME in the deployment env file}
         target: /app/data
         bind:
           create_host_path: false

@@ -105,10 +105,9 @@ case "$action" in
 esac
 
 if [[ "$project" == morething ]]; then
-    # Older Jenkins credentials explicitly used the local named-volume default.
-    volume=$(setting MORETHING_FILES_VOLUME)
-    if [[ "$volume" == manual_files ]]; then volume=; fi
-    export MORETHING_FILES_VOLUME=${volume:-/vol1/docker/morething/data}
+    source scripts/nas-path.sh
+    MORETHING_FILES_VOLUME=$(release_nas_path)
+    export MORETHING_FILES_VOLUME
     compose_files+=(-f docker/docker-compose.nas.yml)
 else
     export MORETHING_FILES_VOLUME=manual_files
@@ -130,13 +129,11 @@ if [[ "$action" == check ]]; then check; exit; fi
 
 previous_backend=$(current_image backend)
 previous_frontend=$(current_image frontend)
-volume=$(setting MORETHING_FILES_VOLUME)
-volume=${volume:-manual_files}
+volume=$MORETHING_FILES_VOLUME
 gid=$(setting MORETHING_DATA_GID)
 gid=${gid:-10001}
 [[ "$gid" =~ ^[0-9]{1,10}$ ]] || { echo 'MORETHING_DATA_GID 必须是数字' >&2; exit 2; }
 if [[ "$volume" != manual_files ]]; then
-    [[ "$volume" == /* && "$volume" != / && "$volume" != *','* ]] || { echo '附件目录须为 NAS 绝对路径' >&2; exit 2; }
     # --mount rejects missing host paths instead of creating an empty root-owned folder.
     docker run --rm --network none --pull never --group-add "$gid" \
         --mount "type=bind,source=$volume,target=/app/data" --entrypoint sh "$BACKEND_IMAGE" \
@@ -145,7 +142,7 @@ if [[ "$volume" != manual_files ]]; then
                 [ -d "$dir" ] && [ ! -L "$dir" ] && [ -r "$dir" ] || exit 1
                 file=$(mktemp "$dir/.morething-check.XXXXXXXX"); rm -f "$file"
             fi
-        done'
+        done' || { echo '请核对 NAS_DATA_PATH。目录必须已存在于 Docker 宿主机，且后端 UID 10001 或配置的用户组有读写权限。' >&2; exit 1; }
 fi
 if [[ -n "$previous_backend" ]]; then
     previous_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$(compose ps -q backend)")

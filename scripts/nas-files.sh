@@ -2,11 +2,13 @@
 # Run from the repository root on the Docker host. Never start or stop the app here.
 set -euo pipefail
 action=${1:-}
-target=${2:-/vol1/docker/morething/data}
+target=${2:-${NAS_DATA_PATH:-}}
 gid=${3:-10001}
 image=${4:-}
-[[ "$action" == copy || "$action" == verify ]] || { echo 'Usage: bash scripts/nas-files.sh copy|verify [NAS_PATH [GID [IMAGE]]]' >&2; exit 2; }
-[[ "$target" == /* && "$target" != / && "$target" != *','* && "$gid" =~ ^[0-9]{1,10}$ ]] || exit 2
+[[ "$action" == copy || "$action" == verify ]] || { echo 'Usage: bash scripts/nas-files.sh copy|verify NAS_DATA_PATH [GID [IMAGE]]' >&2; exit 2; }
+source scripts/nas-path.sh
+validate_nas_path "$target"
+[[ "$gid" =~ ^[0-9]{1,10}$ ]] || exit 2
 volume=morething_manual_files
 docker volume inspect "$volume" >/dev/null
 writers=$(docker ps -q --filter "volume=$volume")
