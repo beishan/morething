@@ -283,7 +283,7 @@ async function save() {
           </fieldset>
           <div v-show="tab === 2" role="tabpanel" data-index="2" :id="headingId + '-panel-2'"
             :aria-labelledby="headingId + '-tab-2'" class="grid min-w-0 gap-4">
-            <PhotoBatch :choose-cover="!initial" @change="markDirty" ref="photos" :disabled="busy" />
+            <PhotoBatch choose-cover :editing="initial" @change="markDirty" ref="photos" :disabled="busy" />
             <label>笔记标题<input class="input w-full" v-model="title" maxlength="160" :disabled="busy || !!resource" placeholder="例如 ESP32 接线记录"></label>
             <RichNoteEditor @modified="markDirty" ref="note" label="笔记正文" :disabled="busy || !!resource" />
             <label>添加文档、代码或模型<input class="file-input w-full" type="file" multiple :disabled="busy"

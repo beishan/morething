@@ -141,4 +141,27 @@ assert.equal((await a(list)).find(d => d.id === resource.id).content, 'SDA')
 const changed = await a(richPath, 'POST', rich(doc.blocks.slice(1), doc.id))
 assert.equal(changed.blocks[0].fileId, fileId)
 assert.equal((await a(richFiles)).length, 1)
-console.log('Component workspace and rich note checks passed')
+// Removing photos affects the current component only, even for shared resources.
+const gallery = path + '/photos'
+const otherPath = '/components/' + legacy.id
+await b(gallery, 'GET', null, 404)
+await b(gallery, 'PUT', { removed: [photo.id] }, 404)
+await a(otherPath + '/photos', 'PUT', { removed: [photo.id] }, 404)
+await a('/resources/' + resource.id + '/components/' + legacy.id, 'PUT', null, 204)
+assert.deepEqual((await a(gallery)).map(p => p.id), [photo.id, fileId])
+assert.deepEqual((await a(gallery + '?after=' + photo.id)).map(p => p.id), [fileId])
+await a(gallery, 'PUT', { removed: [photo.id], coverId: photo.id }, 404)
+assert.equal((await a(path)).cover, saved.cover)
+const changes = { removed: [photo.id], coverId: fileId }
+for (let i = 0; i < 2; i++) {
+  assert.equal((await a(gallery, 'PUT', changes)).cover, '/api/v1' + richFiles + '/' + fileId)
+}
+await a(path + '/cover/' + photo.id, 'PUT', null, 404)
+assert.equal((await a(files + '?componentId=' + created.id)).length, 1)
+assert.equal((await a(files + '?componentId=' + legacy.id)).length, 2)
+assert.equal((await a(otherPath)).cover, saved.cover)
+assert.equal((await a(gallery, 'PUT', { removed: [fileId] })).cover, null)
+assert.deepEqual(await a(gallery), [])
+assert.equal((await a(richFiles)).length, 1)
+assert.equal((await a(list)).find(d => d.id === doc.id).blocks[0].fileId, fileId)
+console.log('Component workspace, photo and rich note checks passed')

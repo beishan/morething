@@ -29,13 +29,19 @@ class TechnicalResourceFilesController {
     }
 
     @GetMapping
-    List<FileInfo> list(Principal principal, @PathVariable long resourceId) {
+    List<FileInfo> list(Principal principal, @PathVariable long resourceId,
+                        @RequestParam(required = false) Long componentId) {
         long ownerId = owner(principal, resourceId);
+        if (componentId != null && jdbc.queryForList("""
+                SELECT component_id FROM component_resource WHERE owner_id = ? AND component_id = ? AND resource_id = ?
+                """, Long.class, ownerId, componentId, resourceId).isEmpty()) throw missing();
         return jdbc.query("""
-                SELECT id, name, media_type, size_bytes, label FROM technical_resource_file
-                WHERE owner_id = ? AND resource_id = ? ORDER BY id
+                SELECT id, name, media_type, size_bytes, label FROM technical_resource_file f
+                WHERE owner_id = ? AND resource_id = ? AND NOT EXISTS (
+                    SELECT FROM component_photo_removal r WHERE r.owner_id = f.owner_id
+                    AND r.file_id = f.id AND r.component_id = ?) ORDER BY id
                 """, (row, index) -> new FileInfo(row.getString("id"), row.getString("name"),
-                row.getString("media_type"), row.getLong("size_bytes"), row.getString("label")), ownerId, resourceId);
+                row.getString("media_type"), row.getLong("size_bytes"), row.getString("label")), ownerId, resourceId, componentId);
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

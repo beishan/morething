@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -15,6 +16,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -28,9 +30,8 @@ class InventoryController {
             row.getString("unit"), locations(row.getString("locations"), row.getString("storage_location"), row.getInt("quantity")));
     static final String SELECT_ITEM = """
             SELECT c.*, (SELECT concat('/api/v1/resources/', f.resource_id, '/files/', f.id)
-                FROM component_resource cr JOIN technical_resource_file f
-                ON f.resource_id = cr.resource_id AND f.owner_id = cr.owner_id
-                WHERE cr.component_id = c.id AND cr.owner_id = c.owner_id AND f.media_type LIKE 'image/%'
+                FROM component_photo f
+                WHERE f.component_id = c.id AND f.owner_id = c.owner_id
                 ORDER BY (f.id = c.cover_id) DESC NULLS LAST, f.id LIMIT 1) AS cover
             FROM component c
             """;
@@ -124,13 +125,60 @@ class InventoryController {
         return detail(principal, componentId);
     }
 
+    record Photo(String id, String name, String url) {}
+    record PhotoChanges(List<Long> removed, Long coverId) {}
+
+    @GetMapping("/{componentId}/photos")
+    List<Photo> photos(Principal principal, @PathVariable long componentId,
+                       @RequestParam(defaultValue = "0") long after) {
+        long ownerId = owner(principal);
+        if (jdbc.queryForList("SELECT id FROM component WHERE owner_id = ? AND id = ?",
+                Long.class, ownerId, componentId).isEmpty()) throw missing();
+        return jdbc.query("""
+                SELECT id, name, resource_id FROM component_photo
+                WHERE owner_id = ? AND component_id = ? AND id > ? ORDER BY id LIMIT 100
+                """, (r, i) -> new Photo(r.getString("id"), r.getString("name"),
+                "/api/v1/resources/" + r.getString("resource_id") + "/files/" + r.getString("id")),
+                ownerId, componentId, after);
+    }
+
+    @PutMapping("/{componentId}/photos")
+    @Transactional
+    public Item updatePhotos(Principal principal, @PathVariable long componentId, @RequestBody PhotoChanges changes) {
+        long ownerId = owner(principal);
+        if (changes.removed() == null || changes.removed().size() > 1000 || changes.removed().contains(null))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (jdbc.queryForList("SELECT id FROM component WHERE owner_id = ? AND id = ? FOR UPDATE",
+                Long.class, ownerId, componentId).isEmpty()) throw missing();
+        var ids = new HashSet<>(changes.removed());
+        if (!ids.isEmpty()) {
+            // Validate the original link even on retries after a lost response.
+            int applied = new NamedParameterJdbcTemplate(jdbc).update("""
+                    INSERT INTO component_photo_removal (owner_id, component_id, resource_id, file_id)
+                    SELECT cr.owner_id, cr.component_id, cr.resource_id, f.id
+                    FROM component_resource cr JOIN technical_resource_file f
+                      ON f.owner_id = cr.owner_id AND f.resource_id = cr.resource_id
+                    WHERE cr.owner_id = :owner AND cr.component_id = :component
+                      AND f.id IN (:ids) AND f.media_type LIKE 'image/%'
+                    ON CONFLICT (owner_id, component_id, file_id) DO UPDATE SET resource_id = excluded.resource_id
+                    """, Map.of("owner", ownerId, "component", componentId, "ids", ids));
+            if (applied != ids.size()) throw missing();
+        }
+        if (changes.coverId() != null) return cover(principal, componentId, changes.coverId());
+        jdbc.update("""
+                UPDATE component SET cover_id = NULL WHERE owner_id = ? AND id = ? AND EXISTS (
+                    SELECT FROM component_photo_removal r WHERE r.owner_id = component.owner_id
+                    AND r.component_id = component.id AND r.file_id = component.cover_id)
+                """, ownerId, componentId);
+        return detail(principal, componentId);
+    }
+
     @PutMapping("/{componentId}/cover/{fileId}")
     Item cover(Principal principal, @PathVariable long componentId, @PathVariable long fileId) {
         if (jdbc.update("""
                 UPDATE component c SET cover_id = ? WHERE owner_id = ? AND id = ? AND EXISTS (
-                    SELECT FROM component_resource cr JOIN technical_resource_file f
-                    ON cr.owner_id = f.owner_id AND cr.resource_id = f.resource_id
-                    WHERE cr.owner_id = c.owner_id AND cr.component_id = c.id AND f.id = ? AND f.media_type LIKE 'image/%')
+                    SELECT FROM component_photo f
+                    WHERE f.owner_id = c.owner_id AND f.component_id = c.id AND f.id = ?)
                 """, fileId, owner(principal), componentId, fileId) == 0) throw missing();
         return detail(principal, componentId);
     }

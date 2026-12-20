@@ -52,7 +52,7 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    const response = await fetch(path)
+    const response = await fetch(componentId && technical ? path + '?componentId=' + componentId : path)
     if (!response.ok) throw new Error()
     files.value = await response.json()
     ready.value = true

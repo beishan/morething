@@ -4,16 +4,68 @@ import { csrfHeaders } from './auth'
 import { write } from './inventory'
 import { sourceKind } from './productSource'
 
-const props = defineProps<{ disabled: boolean; standalone?: boolean; chooseCover?: boolean }>()
+const props = defineProps<{ disabled: boolean; standalone?: boolean; chooseCover?: boolean; editing?: { id: string; cover: string | null } }>()
 const emit = defineEmits<{ submit: []; change: [] }>()
 const panel = ref<HTMLElement>()
 const reading = ref(false)
 const picker = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const queue = ref<{ file: File; url: string }[]>([])
+interface Photo { id: string; name: string; url: string }
+const existing = ref<Photo[]>([])
+const removed = ref(new Set<string>())
 const selectedUrl = ref('')
-const coverUrl = computed(() => selectedUrl.value || queue.value[0]?.url)
-let pendingCover: { album: string; fileId?: string } | undefined
+const loading = ref(!!props.editing)
+const loadError = ref(false)
+const submitted = ref(false)
+const locked = computed(() => props.disabled || loading.value || loadError.value || submitted.value)
+const gallery = computed<Photo[]>(() => [...existing.value,
+  ...queue.value.map(item => ({ id: '', name: item.file.name, url: item.url }))])
+const remaining = computed(() => existing.value.filter(item => !removed.value.has(item.id)))
+const coverUrl = computed(() => {
+  const preferred = selectedUrl.value || props.editing?.cover
+  return remaining.value.find(p => p.url === preferred)?.url
+    || queue.value.find(p => p.url === preferred)?.url || remaining.value[0]?.url || queue.value[0]?.url
+})
+
+async function loadPhotos() {
+  if (!props.editing) return
+  loading.value = true
+  loadError.value = false
+  const photos: Photo[] = []
+  try {
+    let after = '0'
+    while (panel.value) {
+      const response = await fetch('/api/v1/components/' + props.editing.id + '/photos?after=' + after)
+      if (!response.ok) throw new Error()
+      const page: Photo[] = await response.json()
+      photos.push(...page)
+      if (page.length < 100) break
+      after = page[page.length - 1].id
+    }
+    existing.value = photos
+  } catch {
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(loadPhotos)
+
+function togglePhoto(item: Photo) {
+  if (!item.id) return remove(queue.value.findIndex(p => p.url === item.url))
+  warning.value = ''
+  if (!removed.value.delete(item.id)) {
+    if (removed.value.size >= 1000) {
+      warning.value = '一次最多移除 1000 张图片，请保存后再继续。'
+      return
+    }
+    removed.value.add(item.id)
+  }
+  emit('change')
+}
+
+let pendingCover: { album: string } | { fileId: string } | undefined
 const warning = ref('')
 const total = ref(0)
 const failed = ref('')
@@ -21,7 +73,7 @@ let decide: (retry: boolean) => void
 
 function available() {
   const el = panel.value
-  if (!el?.getClientRects().length || props.disabled || dialog.value?.open) return false
+  if (!el?.getClientRects().length || locked.value || dialog.value?.open) return false
   const owner = el.closest('dialog[open]')
   const active = document.activeElement?.closest('dialog[open]')
   return active ? owner === active : !!owner || !document.querySelector('dialog[open]')
@@ -94,28 +146,40 @@ function clear() {
 onBeforeUnmount(clear)
 
 async function saveCover(componentId: string) {
-  if (!pendingCover) return
+  if (!pendingCover && !removed.value.size) return
+  submitted.value = true
   try {
     // Creating an album returns only its ID. Its files are listed in ascending ID order.
-    if (!pendingCover.fileId) {
+    if (pendingCover && 'album' in pendingCover) {
       const response = await fetch('/api/v1/resources/' + pendingCover.album + '/files')
       if (!response.ok) throw new Error()
-      pendingCover.fileId = (await response.json())[0]?.id
-      if (!pendingCover.fileId) throw new Error()
+      const fileId = (await response.json())[0]?.id
+      if (!fileId) throw new Error()
+      pendingCover = { fileId }
     }
-    await write('/api/v1/components/' + componentId + '/cover/' + pendingCover.fileId)
+    const path = '/api/v1/components/' + componentId
+    if (removed.value.size) {
+      await write(path + '/photos', { removed: [...removed.value], coverId: pendingCover?.fileId ?? null })
+    } else if (pendingCover) {
+      await write(path + '/cover/' + pendingCover.fileId)
+    }
     pendingCover = undefined
+    removed.value.clear()
   } catch {
-    throw new Error('图片已上传，封面设置失败，请重试。')
+    throw new Error(props.editing ? '图片变更未确认，请重试。' : '图片已上传，封面设置失败，请重试。')
   }
 }
 
 async function upload(componentId: string, resourceId?: string) {
+  const chosen = props.chooseCover ? coverUrl.value : undefined
+  const saved = remaining.value.find(p => p.url === chosen)
+  if (!submitted.value && saved && (selectedUrl.value || saved.url !== props.editing?.cover)) {
+    pendingCover = { fileId: saved.id }
+  }
   if (!queue.value.length) {
     await saveCover(componentId)
     return
   }
-  const chosen = props.chooseCover ? coverUrl.value : undefined
   total.value = queue.value.length
   dialog.value!.showModal()
   let headers: HeadersInit | undefined
@@ -135,9 +199,11 @@ async function upload(componentId: string, resourceId?: string) {
           const album: { id: string } = await response.json()
           resourceId = album.id
           // Keep the first successful image as fallback if the chosen upload is skipped.
-          if (chosen) pendingCover = { album: album.id }
+          if (chosen && !saved && (!remaining.value.length || chosen === queue.value[0].url)) {
+            pendingCover = { album: album.id }
+          }
         } else if (chosen === queue.value[0].url) {
-          pendingCover = { album: resourceId, fileId: (await response.json()).id }
+          pendingCover = { fileId: (await response.json()).id }
         }
       } catch {
         headers = undefined
@@ -163,12 +229,12 @@ defineExpose({ add, clear, upload, queue })
     <div class="tools">
       <strong aria-live="polite">{{ standalone ? '上传元件照片' : '附加图片' }}<span v-if="queue.length"> · 待上传 {{ queue.length }} 张</span></strong>
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn btn-sm btn-ghost text-primary" :disabled="disabled" @click="picker?.click()">＋ 添加图片</button>
-        <button type="button" class="btn btn-sm btn-primary" :disabled="disabled || reading" @click="readImages">
+        <button type="button" class="btn btn-sm btn-ghost text-primary" :disabled="locked" @click="picker?.click()">＋ 添加图片</button>
+        <button type="button" class="btn btn-sm btn-primary" :disabled="locked || reading" @click="readImages">
           {{ reading ? '正在读取…' : '粘贴图片' }}
         </button>
       </div>
-      <input hidden ref="picker" type="file" multiple accept="image/png,image/jpeg,image/webp" :disabled="disabled"
+      <input hidden ref="picker" type="file" multiple accept="image/png,image/jpeg,image/webp" :disabled="locked"
         @change="event => {
           const input = event.target as HTMLInputElement
           add(Array.from(input.files ?? []))
@@ -177,22 +243,30 @@ defineExpose({ add, clear, upload, queue })
     </div>
     <small>可按 Ctrl+V 或 ⌘V 粘贴截图。支持 JPG、PNG、WebP，每张最多 10 MB。仅保存原图，不参与识别。</small>
     <p v-if="warning" role="alert">{{ warning }}</p>
-    <div v-if="queue.length" class="thumbnails">
-      <figure v-for="(item, i) in queue" :key="item.url" :class="{ selected: chooseCover && item.url === coverUrl }">
+    <small v-if="loading" role="status">正在读取已有图片…</small>
+    <div v-else-if="loadError" role="alert">图片读取失败
+      <button type="button" class="btn btn-sm" :disabled="disabled" @click="loadPhotos">重新读取</button>
+    </div>
+    <small v-else-if="removed.size" role="status">保存后将从此元件移除 {{ removed.size }} 张图片，资料库原件保留。</small>
+    <div v-if="gallery.length" class="thumbnails">
+      <figure v-for="(item, i) in gallery" :key="item.url" :class="{ selected: chooseCover && item.url === coverUrl }">
         <a :href="item.url" target="_blank" rel="noopener">
-          <img loading="lazy" :src="item.url" :alt="item.file.name">
+          <img loading="lazy" :src="item.url" :alt="item.name" :class="{ 'opacity-40': removed.has(item.id) }">
         </a>
-        <button type="button" class="remove" :disabled="disabled" :aria-label="'移除图片 ' + (i+1)" @click="remove(i)">×</button>
-        <button v-if="chooseCover" type="button" class="btn btn-xs w-full my-1"
+        <button v-if="!removed.has(item.id)" type="button" class="remove" :disabled="locked"
+          :aria-label="'移除图片 ' + (i+1)" @click="togglePhoto(item)">×</button>
+        <button v-if="removed.has(item.id)" type="button" class="btn btn-xs w-full my-1" :disabled="locked"
+          @click="togglePhoto(item)">撤销删除</button>
+        <button v-else-if="chooseCover" type="button" class="btn btn-xs w-full my-1"
           :class="item.url === coverUrl ? 'btn-primary' : 'btn-ghost text-primary'"
           :aria-pressed="item.url === coverUrl" :aria-label="'将图片 ' + (i+1) + ' 设为封面'"
-          :disabled="disabled" @click="selectedUrl = item.url; emit('change')">
+          :disabled="locked" @click="selectedUrl = item.url; emit('change')">
           {{ item.url === coverUrl ? '✓ 封面' : '设为封面' }}
         </button>
-        <figcaption :title="item.file.name">{{ item.file.name }}</figcaption>
+        <figcaption :title="item.name">{{ editing && !item.id ? '新 · ' : '' }}{{ item.name }}</figcaption>
       </figure>
     </div>
-    <button v-if="standalone && queue.length" type="button" :disabled="disabled" @click="emit('submit')">上传 {{ queue.length }} 张到技术资料</button>
+    <button v-if="standalone && queue.length" type="button" :disabled="locked" @click="emit('submit')">上传 {{ queue.length }} 张到技术资料</button>
     <Teleport to="body">
     <dialog ref="dialog" aria-label="上传元件图片" @cancel.prevent>
       <strong>已处理 {{ total - queue.length }} / {{ total }} 张</strong>
