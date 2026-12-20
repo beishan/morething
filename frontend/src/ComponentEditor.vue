@@ -2,30 +2,37 @@
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, useId } from 'vue'
 import { csrfHeaders } from './auth'
 import { readDetail } from './detail'
-import { requestKey, template, write, type Category, type InventoryItem } from './inventory'
+import CategoryDialog from './CategoryDialog.vue'
+import { categoriesOf, type Workspace, requestKey, template, write, type Category, type InventoryItem } from './inventory'
 import RichNoteEditor from './RichNoteEditor.vue'
 import PhotoBatch from './PhotoBatch.vue'
 
-const props = defineProps<{ item?: InventoryItem; cats: Category[]; initial: string }>()
-const emit = defineEmits<{ saved: [item: InventoryItem]; cancel: [partialId?: string] }>()
+const props = defineProps<{ item?: InventoryItem; data: Workspace; initial: string }>()
+const emit = defineEmits<{ changed: [data: Workspace]; saved: [item: InventoryItem]; cancel: [partialId?: string] }>()
 const path = '/api/v1/components'
 const initial = props.item
-const chosen = props.cats.find(c => c.name === props.initial) || props.cats.find(c => c.name === 'OLED 屏幕') || props.cats[0]
+const cats = computed(() => categoriesOf(props.data))
+const selected = computed(() => cats.value.find(c => c.name === form.value.category))
+const adding = ref<'category' | 'field'>()
+const unitEdited = ref(false)
+const chosen = cats.value.find(c => c.name === props.initial) || cats.value.find(c => c.name === 'OLED 屏幕') || cats.value[0]
 const form = ref<InventoryItem>(initial ? JSON.parse(JSON.stringify(initial)) : {
   id: '', name: '', model: '', manufacturer: '', packageType: '', specification: '', minimumQuantity: null,
   category: chosen?.name || '', unit: chosen?.unit || '个', locations: [{ name: '', quantity: 1 }], parameters: [],
 })
 const purchase = ref(form.value.purchase || { shop: '', date: null, price: null, shipping: null, url: '' })
 const quantity = computed(() => form.value.locations.reduce((n, loc) => n + Number(loc.quantity), 0))
-const fields = computed(() => template(props.cats, form.value.category))
+const fields = computed(() => template(cats.value, form.value.category))
 const active = ref<{ field: Category['fields'][number]; param: InventoryItem['parameters'][number] }[]>([])
 const extra = computed(() => form.value.parameters.filter(p => !active.value.some(a => a.param === p)))
 function populate(change = false) {
-  if (change && !initial) form.value.unit = props.cats.find(c => c.name === form.value.category)?.unit || '个'
-  form.value.parameters = form.value.parameters.filter(p => p.value || !p.name)
+  if (change && !initial && !unitEdited.value) form.value.unit = selected.value?.unit || '个'
+  // Only discard unused template placeholders. Custom rows may still be half-filled.
+  const previous = new Set(active.value.map(a => a.param))
+  form.value.parameters = form.value.parameters.filter(p => p.value || !previous.has(p))
   active.value = fields.value.map(field => {
     let param = form.value.parameters.find(p => p.name === field.name && p.unit === field.unit
-      && (field.type !== '数值' || /^-?[0-9]+([.][0-9]+)?$/.test(p.value)))
+      && (previous.has(p) || field.type !== '数值' || /^-?[0-9]+([.][0-9]+)?$/.test(p.value)))
     if (!param) {
       param = { name: field.name, unit: field.unit, value: field.name === '封装' ? form.value.packageType : '' }
       form.value.parameters.push(param)
@@ -64,6 +71,22 @@ function switchTab(index: number, keyboard = false) {
   tab.value = index
   confirming.value = false
   if (keyboard) dialog.value?.querySelectorAll<HTMLButtonElement>('[role=tab]')[index].focus()
+}
+async function templateSaved(data: Workspace, name: string) {
+  const addingField = adding.value === 'field'
+  const existing = new Set(fields.value.map(f => f.name))
+  adding.value = undefined
+  emit('changed', data)
+  await nextTick()
+  form.value.category = name
+  populate(!addingField)
+  markDirty()
+  if (addingField) {
+    switchTab(1)
+    await nextTick()
+    const index = fields.value.findIndex(f => !existing.has(f.name))
+    scroller.value?.querySelectorAll<HTMLElement>('[data-template-field] :is(input,select)')[index]?.focus()
+  }
 }
 function navigate(event: KeyboardEvent) {
   const dest: Record<string, number> = {
@@ -190,17 +213,23 @@ async function save() {
           <fieldset v-show="tab === 0" role="tabpanel" data-index="0" :id="headingId + '-panel-0'"
             :aria-labelledby="headingId + '-tab-0'" :disabled="busy || !!stored">
             <div class="grid gap-4 sm:grid-cols-2">
-              <label>元件名称 *<input class="input w-full" ref="nameInput" v-model.trim="form.name" autofocus required pattern=".*\S.*"
+              <label class="self-start">元件名称 *<input class="input w-full" ref="nameInput" v-model.trim="form.name" autofocus required pattern=".*\S.*"
                 maxlength="160" placeholder="例如 0.96 寸 OLED 显示屏"></label>
-              <label>元件种类 *<select class="select w-full" v-model="form.category" :required="!initial" @change="populate(true)">
-                <option value="" disabled>选择分类</option>
-                <option v-for="c in cats" :key="c.name" :value="c.name">{{ c.parent ? c.parent + ' / ' : '' }}{{ c.name }}</option>
-              </select></label>
+              <div class="min-w-0">
+                <label>元件种类 *<select class="select w-full" v-model="form.category" :required="!initial" @change="populate(true)">
+                  <option value="" disabled>选择分类</option>
+                  <option v-for="c in cats" :key="c.name" :value="c.name">{{ c.parent ? c.parent + ' / ' : '' }}{{ c.name }}</option>
+                </select></label>
+                <div class="mt-1 flex flex-wrap gap-2">
+                  <button type="button" class="btn btn-sm btn-ghost px-2 text-primary" @click="adding = 'category'">＋ 新增分类</button>
+                  <button type="button" class="btn btn-sm btn-ghost px-2 text-primary" :disabled="!selected" @click="adding = 'field'">＋ 新增参数</button>
+                </div>
+              </div>
             </div>
             <div class="grid gap-3 rounded-xl bg-slate-50 p-3 sm:p-4">
               <div v-for="(loc, i) in form.locations" :key="i" class="grid grid-cols-3 items-end gap-2 sm:grid-cols-6 sm:gap-3">
                 <label class="col-span-2">数量 *<input class="input w-full" v-model.number="loc.quantity" type="number" min="0" max="2147483647" required></label>
-                <label v-if="!i">单位<input class="input w-full" v-model.trim="form.unit" :readonly="!!initial?.quantity" maxlength="16" required pattern=".*\S.*"></label>
+                <label v-if="!i">单位<input class="input w-full" v-model.trim="form.unit" @input="unitEdited = true" :readonly="!!initial?.quantity" maxlength="16" required pattern=".*\S.*"></label>
                 <button v-else type="button" class="btn btn-ghost text-sm" @click="form.locations.splice(i, 1); markDirty()">移除</button>
                 <label class="col-span-3">收纳位置<input class="input w-full" v-model.trim="loc.name" maxlength="160" placeholder="例如 A 柜 · 3 号盒（选填）"></label>
               </div>
@@ -226,11 +255,11 @@ async function save() {
             :aria-labelledby="headingId + '-tab-1'" :disabled="busy || !!stored">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="m-0 text-base font-semibold">{{ form.category || '未分类' }} · 技术参数</h3>
-              <button class="btn btn-ghost text-primary" type="button" @click="form.parameters.push({ name: '', value: '', unit: '' }); markDirty()">＋ 自定义参数</button>
+              <button type="button" class="btn btn-sm btn-ghost text-primary" :disabled="!selected" @click="adding = 'field'">＋ 新增参数</button>
             </div>
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-4 sm:grid-cols-2" v-if="active.length">
               <template v-for="{field, param} in active" :key="field.name">
-                <label v-if="param">{{ field.name }} {{ field.unit }}
+                <label data-template-field>{{ field.name }} {{ field.unit }}
                   <select class="select w-full" v-if="field.type === '下拉选择'" v-model="param.value">
                     <option value="">选填</option>
                     <option v-for="v in new Set([...field.options.split(/[,，]/).map(o => o.trim()), param.value].filter(Boolean))" :key="v">{{ v }}</option>
@@ -240,6 +269,9 @@ async function save() {
                     :placeholder="field.name === '外形尺寸' ? '长 × 宽 × 高' : field.type === '数值' ? '输入数值' : '选填'">
                 </label>
               </template>
+            </div>
+            <div>
+              <button class="btn btn-sm btn-ghost text-primary" type="button" @click="form.parameters.push({ name: '', value: '', unit: '' }); markDirty()">＋ 自定义参数（仅此元件）</button>
             </div>
             <div v-for="(p, i) in extra" :key="i" class="grid gap-4 sm:grid-cols-2">
               <label>参数名<input class="input w-full" v-model="p.name" maxlength="80" required></label>
@@ -289,6 +321,9 @@ async function save() {
       </form>
     </dialog>
   </Teleport>
+  <CategoryDialog v-if="adding" :data="data" selected=""
+    :category="adding === 'field' ? selected : undefined" :field-index="adding === 'field' ? -1 : undefined"
+    @close="adding = undefined" @saved="templateSaved" />
 </template>
 
 <style scoped>

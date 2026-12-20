@@ -167,14 +167,14 @@ onMounted(back)
       <div v-if="page === 'list' && !entryId" class="inv-bar">
         <button class="quiet" :disabled="busy" @click="show('settings')">库存设置</button>
         <button class="quiet" :disabled="busy" @click="show('import')">从原始资料整理</button>
-        <button :disabled="busy || !ready || !cats.length" @click="editor()">＋ 新增元器件</button>
+        <button :disabled="busy || !ready" @click="editor()">＋ 新增元器件</button>
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="back">重新读取</button></p>
     <p v-if="message" role="status">{{ message }}
       <button v-if="lastCreated && page !== 'detail'" class="quiet" :disabled="busy" @click="inspect(lastCreated)">查看详情 →</button>
     </p>
-    <ComponentEditor v-if="modalOpen" :cats="cats" :initial="initial" :item="editing ? current : undefined"
+    <ComponentEditor v-if="modalOpen" :data="data" @changed="next => data = next" :initial="initial" :item="editing ? current : undefined"
       @saved="saved" @cancel="closeEditor" />
     <div v-if="page === 'settings'" class="surface">
       <button class="quiet" @click="back">← 返回元件库</button>
