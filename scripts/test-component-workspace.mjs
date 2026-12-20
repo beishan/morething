@@ -103,4 +103,42 @@ const legacyPath = '/components/' + legacy.id + '/movements'
 await a(legacyPath, 'POST', { kind: 'RECEIPT', requestKey: randomUUID(), quantity: 7 })
 await a(legacyPath, 'POST', { kind: 'COUNT', requestKey: randomUUID(), quantity: 6, expectedBalance: 7 })
 assert.equal((await a('/components/' + legacy.id)).locations[0].quantity, 6)
-console.log('Component workspace checks passed')
+// Rich notes use the existing attachment store, and must never reference another resource's images.
+function rich(blocks, id, pictures = []) {
+  const body = new FormData()
+  body.append('document', new Blob([JSON.stringify({ title: '接线记录', kind: 'NOTE', blocks, id })],
+    { type: 'application/json' }))
+  for (const picture of pictures) body.append('images', picture, 'clipboard.png')
+  return body
+}
+const picture = image.get('file')
+const blocks = [
+  { type: 'heading', runs: [{ text: '接线步骤', bold: true }] },
+  { type: 'image', text: '板卡', fileId: 'new:0' },
+  { type: 'paragraph', runs: [{ text: '电源', underline: true }, { text: '3.3 V', italic: true }] },
+  { type: 'code', text: '  start();\n    loop();', language: 'C++' },
+  { type: 'table', rows: [['引脚', '信号'], ['GPIO22', 'SCL']] },
+]
+const richPath = '/resources/rich'
+const list = '/resources?componentId=' + created.id
+const doc = await a(richPath + '?componentId=' + created.id, 'POST', rich(blocks, undefined, [picture]))
+assert.equal(doc.blocks[3].text, blocks[3].text)
+assert.equal(doc.blocks[2].runs[1].italic, true)
+assert.equal(doc.blocks[4].rows[1][1], 'SCL')
+assert.equal((await a(list + '&keyword=GPIO22'))[0].id, doc.id)
+const fileId = doc.blocks[1].fileId
+const richFiles = '/resources/' + doc.id + '/files'
+await b(richFiles + '/' + fileId, 'GET', null, 404)
+await b(richPath, 'POST', rich(doc.blocks, doc.id), 404)
+await a(richPath, 'POST', rich(doc.blocks, resource.id), 404)
+await a(richPath, 'POST', rich([{ type: 'html', text: '<script>' }], doc.id), 400)
+await a(richPath, 'POST', rich([{ type: 'table', rows: [['a'], []] }], doc.id), 400)
+await a(richPath, 'POST', rich([blocks[1], { ...blocks[1], fileId: 'new:1' }], doc.id,
+  [picture, new Blob(['not an image'])]), 415)
+assert.equal((await a(richFiles)).length, 1)
+assert.deepEqual((await a(list)).find(d => d.id === doc.id).blocks, doc.blocks)
+assert.equal((await a(list)).find(d => d.id === resource.id).content, 'SDA')
+const changed = await a(richPath, 'POST', rich(doc.blocks.slice(1), doc.id))
+assert.equal(changed.blocks[0].fileId, fileId)
+assert.equal((await a(richFiles)).length, 1)
+console.log('Component workspace and rich note checks passed')

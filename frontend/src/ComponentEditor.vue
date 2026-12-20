@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import { readDetail } from './detail'
 import { requestKey, template, write, type Category, type InventoryItem } from './inventory'
+import RichNoteEditor from './RichNoteEditor.vue'
 import PhotoBatch from './PhotoBatch.vue'
 
 const props = defineProps<{ item?: InventoryItem; cats: Category[]; initial: string }>()
@@ -33,7 +34,7 @@ function populate(change = false) {
   })
 }
 populate()
-const note = ref('')
+const note = ref<InstanceType<typeof RichNoteEditor>>()
 const title = ref('')
 const files = ref<File[]>([])
 const photos = ref<InstanceType<typeof PhotoBatch>>()
@@ -43,12 +44,12 @@ const key = requestKey()
 const stored = ref('')
 const resource = ref('')
 async function attach(id: string) {
-  if (!resource.value && (files.value.length || note.value.trim() || title.value.trim())) {
-    const result = await write('/api/v1/resources?componentId=' + id, {
+  if (!resource.value && (files.value.length || note.value?.hasContent() || title.value.trim())) {
+    const result = await note.value!.save({
       title: title.value.trim() || form.value.name.slice(0, 145) + ' · 资料', kind: 'NOTE',
-      content: note.value, model: form.value.model, sourceUrl: '',
-    }, 'POST')
-    resource.value = (await result.json()).id
+      model: form.value.model, sourceUrl: '',
+    }, id)
+    resource.value = result.id
   }
   while (files.value.length) {
     const body = new FormData()
@@ -92,7 +93,8 @@ async function save() {
     await attach(stored.value)
     emit('saved', await readDetail<InventoryItem>('stock', stored.value))
   } catch (e) {
-    error.value = stored.value ? '档案已保存，资料上传或刷新未完成。请检查文件格式、移除失败文件或重试。'
+    error.value = stored.value ? '档案已保存，' + (e instanceof Error && /[\u4e00-\u9fff]/.test(e.message)
+      ? e.message : '资料上传或刷新未完成。请检查文件格式、移除失败文件或重试。')
       : e instanceof Error && e.message === '409' ? '库存已变化或已有流水不能更换单位，请返回后刷新重试'
       : '保存失败，请检查输入与网络后重试'
   } finally { busy.value = false }
@@ -166,7 +168,7 @@ async function save() {
       <h3>资料与笔记</h3>
       <PhotoBatch ref="photos" :disabled="busy" />
       <label>笔记标题<input v-model="title" maxlength="160" :disabled="busy || !!resource" placeholder="例如 ESP32 接线记录"></label>
-      <label>笔记正文<textarea v-model="note" rows="3" maxlength="30000" :disabled="busy || !!resource" placeholder="文字、Markdown 源文或示例代码" /></label>
+      <RichNoteEditor ref="note" label="笔记正文" :disabled="busy || !!resource" />
       <label>添加文档、代码或模型<input type="file" multiple :disabled="busy"
         accept=".txt,.md,.json,.pdf,.zip,.docx,.ino,.py,.cpp,.h,.c,.step,.stp,.stl,.obj,.3mf,.fcstd,.scad"
         @change="e => { const el = e.target as HTMLInputElement; files.push(...Array.from(el.files || [])); el.value = '' }"></label>

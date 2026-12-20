@@ -2,6 +2,8 @@ package com.morething.resource;
 
 import com.morething.file.AttachmentStorage;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import org.springframework.http.HttpStatus;
@@ -19,13 +21,16 @@ import java.util.List;
 class TechnicalResourceController {
     private static final RowMapper<TechnicalResource> RESOURCE_ROW = (row, index) -> new TechnicalResource(
             row.getString("id"), row.getString("title"), Kind.valueOf(row.getString("kind")),
-            row.getString("model"), row.getString("content"), row.getString("source_url"));
+            row.getString("model"), row.getString("content"), row.getString("source_url"),
+            RichBody.parse(row.getString("rich_body")));
 
     private final JdbcTemplate jdbc;
+    private final RichBody richBody;
     private final AttachmentStorage storage;
     private final TransactionTemplate transaction;
 
-    TechnicalResourceController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction) {
+    TechnicalResourceController(JdbcTemplate jdbc, AttachmentStorage storage, TransactionTemplate transaction, RichBody richBody) {
+        this.richBody = richBody;
         this.jdbc = jdbc;
         this.storage = storage;
         this.transaction = transaction;
@@ -47,7 +52,7 @@ class TechnicalResourceController {
                         INSERT INTO technical_resource (owner_id, title, kind, model)
                         SELECT owner_id, left(name, 153) || ' · 照片', 'PHOTOS', model
                         FROM component WHERE owner_id = ? AND id = ?
-                        RETURNING id, title, kind, model, content, source_url
+                        RETURNING id, title, kind, model, content, source_url, rich_body
                         """, RESOURCE_ROW, owner, componentId).stream().findFirst().orElseThrow(TechnicalResourceController::missing);
                 long id = Long.parseLong(album.id());
                 jdbc.update("INSERT INTO component_resource (owner_id, component_id, resource_id) VALUES (?, ?, ?)",
@@ -70,7 +75,7 @@ class TechnicalResourceController {
         if (componentId != null) checkComponent(ownerId, componentId);
         String kindName = kind == null ? null : kind.name();
         return jdbc.query("""
-                SELECT r.id, r.title, r.kind, r.model, r.content, r.source_url
+                SELECT r.id, r.title, r.kind, r.model, r.content, r.source_url, r.rich_body
                 FROM technical_resource r WHERE r.owner_id = ? AND r.id < ?
                     AND (CAST(? AS text) IS NULL OR r.kind = ?)
                     AND (CAST(? AS bigint) IS NULL OR EXISTS (
@@ -85,13 +90,13 @@ class TechnicalResourceController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public TechnicalResource create(Principal principal, @RequestBody Input input,
                                     @RequestParam(required = false) Long componentId) {
         Input checked = check(input);
         TechnicalResource saved = jdbc.queryForObject("""
                 INSERT INTO technical_resource (owner_id, title, kind, model, content, source_url)
-                VALUES (?, ?, ?, ?, ?, ?) RETURNING id, title, kind, model, content, source_url
+                VALUES (?, ?, ?, ?, ?, ?) RETURNING id, title, kind, model, content, source_url, rich_body
                 """, RESOURCE_ROW, owner(principal), checked.title(), checked.kind().name(),
                 checked.model(), checked.content(), checked.sourceUrl());
         if (componentId != null) link(principal, Long.parseLong(saved.id()), componentId);
@@ -102,11 +107,35 @@ class TechnicalResourceController {
     TechnicalResource update(Principal principal, @PathVariable long id, @RequestBody Input input) {
         Input checked = check(input);
         return jdbc.query("""
-                UPDATE technical_resource SET title = ?, kind = ?, model = ?, content = ?, source_url = ?
-                WHERE owner_id = ? AND id = ? RETURNING id, title, kind, model, content, source_url
-                """, RESOURCE_ROW, checked.title(), checked.kind().name(), checked.model(), checked.content(),
+                UPDATE technical_resource SET rich_body = CASE WHEN content = ? THEN rich_body ELSE NULL END, title = ?, kind = ?, model = ?, content = ?, source_url = ?
+                WHERE owner_id = ? AND id = ? RETURNING id, title, kind, model, content, source_url, rich_body
+                """, RESOURCE_ROW, checked.content(), checked.title(), checked.kind().name(), checked.model(), checked.content(),
                 checked.sourceUrl(), owner(principal), id).stream().findFirst()
                 .orElseThrow(TechnicalResourceController::missing);
+    }
+
+    record Document(Long id, String title, Kind kind, String model, String sourceUrl, List<RichBody.Block> blocks) {}
+
+    @PostMapping(value = "/rich", consumes = "multipart/form-data")
+    @Transactional(rollbackFor = IOException.class)
+    public TechnicalResource saveRich(Principal principal, @RequestPart("document") Document doc,
+                                      @RequestPart(value = "images", required = false) List<MultipartFile> images,
+                                      @RequestParam(required = false) Long componentId) throws IOException {
+        long owner = owner(principal);
+        var input = new Input(doc.title(), doc.kind(), doc.model(), richBody.plain(doc.blocks()), doc.sourceUrl());
+        TechnicalResource result;
+        if (doc.id() == null) {
+            result = create(principal, input, componentId);
+        } else {
+            if (componentId != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            result = update(principal, doc.id(), input);
+        }
+        long id = Long.parseLong(result.id());
+        String body = richBody.save(owner, id, doc.blocks(), images == null ? List.of() : images);
+        return jdbc.queryForObject("""
+                UPDATE technical_resource SET rich_body = ?::jsonb WHERE owner_id = ? AND id = ?
+                RETURNING id, title, kind, model, content, source_url, rich_body
+                """, RESOURCE_ROW, body, owner, id);
     }
 
     @PutMapping("/{id}/components/{componentId}")
@@ -183,5 +212,5 @@ class TechnicalResourceController {
 
     enum Kind { NOTE, DIMENSIONS, PINOUT, DATASHEET, REFERENCE_MODEL, PHOTOS }
     record Input(String title, Kind kind, String model, String content, String sourceUrl) {}
-    record TechnicalResource(String id, String title, Kind kind, String model, String content, String sourceUrl) {}
+    record TechnicalResource(String id, String title, Kind kind, String model, String content, String sourceUrl, JsonNode blocks) {}
 }

@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import RichNoteEditor from './RichNoteEditor.vue'
+import RichNoteView from './RichNoteView.vue'
+import type { Block } from './richNote'
 import ModuleHeading from './ModuleHeading.vue'
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import AttachmentList from './AttachmentList.vue'
 import PhotoBatch from './PhotoBatch.vue'
@@ -28,7 +31,11 @@ const labels = {
 }
 type Kind = keyof typeof labels
 interface Draft { title: string; kind: Kind; model: string; content: string; sourceUrl: string }
-interface TechnicalResource extends Draft { id: string }
+interface TechnicalResource extends Draft { id: string; blocks?: Block[] }
+const editForm = ref<HTMLFormElement>()
+const editor = ref<InstanceType<typeof RichNoteEditor>>()
+const initialBlocks = ref<Block[]>()
+const expanded = ref('')
 
 const openedFiles = ref<string[]>([])
 const resources = ref<TechnicalResource[]>([])
@@ -94,30 +101,26 @@ function togglePicker() {
 }
 
 function edit(item?: TechnicalResource) {
+  initialBlocks.value = item?.blocks
   editing.value = item?.id ?? null
   draft.value = item ? { title: item.title, kind: item.kind, model: item.model,
     content: item.content, sourceUrl: item.sourceUrl } : blank()
   formVisible.value = true
-  window.scrollTo(0, 0)
+  void nextTick(() => editForm.value?.scrollIntoView({ block: 'start' }))
 }
 
 function save() {
   if (!draft.value.title.trim()) return
   void run(async () => {
-    const current = editing.value
-    const headers = new Headers(await csrfHeaders())
-    headers.set('Content-Type', 'application/json')
-    const response = await fetch(current ? `${path}/${current}` : path + (props.componentId ? '?componentId=' + props.componentId : ''), {
-      method: current ? 'PUT' : 'POST', headers, body: JSON.stringify(draft.value),
-    })
-    if (response.status === 400) throw new Error('请检查标题、内容长度和来源链接')
-    if (!response.ok) throw new Error('保存资料失败，请重试')
+    const saved = await editor.value!.save(draft.value, props.componentId)
     formVisible.value = false
+    expanded.value = saved.id
     if (props.componentId) {
-      album.value = (await response.json()).id
+      emit('changed')
+      album.value = saved.id
       openedFiles.value.push(album.value)
-      keyword.value = query.value = kind.value = selectedKind.value = ''
     }
+    keyword.value = query.value = kind.value = selectedKind.value = ''
     await load()
   })
 }
@@ -147,11 +150,11 @@ onMounted(() => void run(() => load()))
     </ModuleHeading>
     <h4 v-if="componentId">{{ picking ? '从资料库选择' : '相关技术资料' }}</h4>
     <button v-if="componentId && !picking && !formVisible" :disabled="busy" @click="edit()">＋ 写笔记 / 添加资料</button>
-    <PhotoBatch v-if="componentId" v-show="!picking" ref="photos" standalone :disabled="busy" @submit="uploadPhotos" />
-    <button v-if="componentId" :disabled="busy" @click="togglePicker">
+    <PhotoBatch v-if="componentId" v-show="!picking && !formVisible" ref="photos" standalone :disabled="busy" @submit="uploadPhotos" />
+    <button v-if="componentId && !formVisible" :disabled="busy" @click="togglePicker">
       {{ picking ? '返回相关资料' : '关联已有资料' }}
     </button>
-    <form v-if="formVisible" @submit.prevent="save">
+    <form v-if="formVisible" ref="editForm" @submit.prevent="save">
       <h4>{{ editing ? '编辑资料' : '新资料' }}</h4>
       <label>资料标题<input v-model="draft.title" maxlength="160" required :disabled="busy"></label>
       <label>资料类型
@@ -160,7 +163,7 @@ onMounted(() => void run(() => load()))
         </select>
       </label>
       <label>适用型号或版本<input v-model="draft.model" maxlength="160" :disabled="busy"></label>
-      <label>资料正文<textarea v-model="draft.content" maxlength="30000" rows="5" :disabled="busy" /></label>
+      <RichNoteEditor ref="editor" label="资料正文" :disabled="busy" :initial="initialBlocks" :content="draft.content" :id="editing || undefined" />
       <label>来源链接<input v-model="draft.sourceUrl" type="url" maxlength="2048" :disabled="busy"></label>
       <div class="actions">
         <button :disabled="busy || !draft.title.trim()" type="submit">保存资料</button>
@@ -182,9 +185,10 @@ onMounted(() => void run(() => load()))
     <article v-for="item in resources" v-show="!formVisible" :key="item.id">
       <h4>{{ item.title }}</h4>
       <p><span class="pill">{{ labels[item.kind] }}</span><template v-if="item.model"> · {{ item.model }}</template></p>
-      <details v-if="item.content">
+      <details v-if="item.content || item.blocks?.length" :open="item.id === expanded">
         <summary>查看正文</summary>
-        <p class="body-copy">{{ item.content }}</p>
+        <RichNoteView v-if="item.blocks?.length" :id="item.id" :blocks="item.blocks" />
+        <p v-else class="body-copy">{{ item.content }}</p>
       </details>
       <p v-if="item.sourceUrl"><a :href="item.sourceUrl" target="_blank" rel="noopener noreferrer">打开资料来源</a></p>
       <details v-if="!picking" :open="item.id === album" @toggle="event => {
