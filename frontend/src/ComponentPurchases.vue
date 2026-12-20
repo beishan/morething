@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 import { requestKey } from './inventory'
 
-const props = defineProps<{ componentId: string }>()
+const props = defineProps<{ componentId: string; locations: { name: string; quantity: number }[] }>()
 const emit = defineEmits<{ received: [quantity: number] }>()
 const path = `/api/v1/components/${props.componentId}/purchases`
 interface Purchase {
@@ -27,7 +27,8 @@ const busy = ref(false)
 const more = ref(false)
 const error = ref('')
 const pageSize = 20
-let pending: { purchase: string; quantity: number; key: string } | undefined
+const location = ref(props.locations[0].name)
+let pending: { location: string; purchase: string; quantity: number; key: string } | undefined
 
 async function run(operation: () => Promise<void>) {
   if (busy.value) return
@@ -83,12 +84,12 @@ function receive() {
   const purchase = receiving.value
   const quantity = Number(receivedQuantity.value)
   if (!purchase || !Number.isInteger(quantity) || quantity < 1 || quantity > purchase.orderedQuantity - purchase.receivedQuantity) return
-  if (!pending || pending.purchase !== purchase.id || pending.quantity !== quantity) {
-    pending = { purchase: purchase.id, quantity, key: requestKey() }
+  if (!pending || pending.purchase !== purchase.id || pending.quantity !== quantity || pending.location !== location.value) {
+    pending = { location: location.value, purchase: purchase.id, quantity, key: requestKey() }
   }
   const key = pending.key
   void run(async () => {
-    const response = await submit(`${path}/${purchase.id}/receipts`, { requestKey: key, quantity })
+    const response = await submit(`${path}/${purchase.id}/receipts`, { requestKey: key, quantity, location: location.value })
     if (response.status === 422) throw new Error('数量超出剩余未收货数量或库存范围，请刷新采购记录')
     if (!response.ok) throw new Error('登记到货失败，请重试')
     const result: { purchase: Purchase; quantity: number } = await response.json()
@@ -125,6 +126,9 @@ onMounted(() => void run(() => load()))
       <button v-if="purchase.receivedQuantity < purchase.orderedQuantity && receiving?.id !== purchase.id"
         :disabled="busy" @click="select(purchase)">登记到货</button>
       <form v-if="receiving?.id === purchase.id" @submit.prevent="receive">
+        <label>入库位置<select v-model="location" :disabled="busy">
+          <option v-for="loc in locations" :key="loc.name" :value="loc.name">{{ loc.name || '未分配' }} · 现有 {{ loc.quantity }}</option>
+        </select></label>
         <label>本次到货数量
           <input v-model.number="receivedQuantity" type="number" min="1"
             :max="purchase.orderedQuantity - purchase.receivedQuantity" step="1" required :disabled="busy">

@@ -48,7 +48,8 @@ public class AttachmentStorage {
         }
         String name = safeName(file.getOriginalFilename());
         String mediaType;
-        if (source && name.toLowerCase(Locale.ROOT).matches(".*\\.(txt|md|json)")) {
+        if (collection == Collection.TECHNICAL_RESOURCE && name.toLowerCase(Locale.ROOT).matches(
+                source ? ".*\\.(txt|md|json)" : ".*\\.(txt|md|json|ino|py|cpp|h|c)")) {
             if (file.getSize() > 200_000) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
             try {
                 var content = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.getBytes()));
@@ -103,6 +104,8 @@ public class AttachmentStorage {
         if (signature.startsWith("ffd8ff")) return "image/jpeg";
         if (signature.startsWith("52494646") && signature.endsWith("57454250")) return "image/webp";
         if (signature.startsWith("255044462d")) return "application/pdf";
+        if (collection == Collection.TECHNICAL_RESOURCE && signature.startsWith("504b0304")
+                && name.toLowerCase(Locale.ROOT).matches(".*\\.(zip|docx)")) return "application/octet-stream";
         int dot = name.lastIndexOf('.');
         if (collection == Collection.TECHNICAL_RESOURCE && dot >= 0
                 && MODEL_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))) {

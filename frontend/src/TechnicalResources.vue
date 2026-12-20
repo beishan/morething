@@ -13,12 +13,14 @@ function uploadPhotos() {
     const id = await photos.value?.upload(props.componentId)
     if (!id) return
     keyword.value = query.value = kind.value = selectedKind.value = ''
+    emit('changed')
     album.value = id
     openedFiles.value.push(id)
     await load()
   })
 }
 
+const emit = defineEmits<{ changed: [] }>()
 const props = defineProps<{ componentId?: string }>()
 const labels = {
   NOTE: '技术笔记', DIMENSIONS: '尺寸与测量', PINOUT: '引脚与接线',
@@ -105,12 +107,17 @@ function save() {
     const current = editing.value
     const headers = new Headers(await csrfHeaders())
     headers.set('Content-Type', 'application/json')
-    const response = await fetch(current ? `${path}/${current}` : path, {
+    const response = await fetch(current ? `${path}/${current}` : path + (props.componentId ? '?componentId=' + props.componentId : ''), {
       method: current ? 'PUT' : 'POST', headers, body: JSON.stringify(draft.value),
     })
     if (response.status === 400) throw new Error('请检查标题、内容长度和来源链接')
     if (!response.ok) throw new Error('保存资料失败，请重试')
     formVisible.value = false
+    if (props.componentId) {
+      album.value = (await response.json()).id
+      openedFiles.value.push(album.value)
+      keyword.value = query.value = kind.value = selectedKind.value = ''
+    }
     await load()
   })
 }
@@ -121,6 +128,7 @@ function changeLink(item: TechnicalResource) {
       method: picking.value ? 'PUT' : 'DELETE', headers: await csrfHeaders(),
     })
     if (!response.ok) throw new Error('保存关联失败，请重试')
+    emit('changed')
     if (picking.value) {
       picking.value = false
       keyword.value = query.value = kind.value = selectedKind.value = ''
@@ -138,6 +146,7 @@ onMounted(() => void run(() => load()))
       <button v-if="!formVisible" :disabled="busy" @click="edit()">＋ 添加资料</button>
     </ModuleHeading>
     <h4 v-if="componentId">{{ picking ? '从资料库选择' : '相关技术资料' }}</h4>
+    <button v-if="componentId && !picking && !formVisible" :disabled="busy" @click="edit()">＋ 写笔记 / 添加资料</button>
     <PhotoBatch v-if="componentId" v-show="!picking" ref="photos" standalone :disabled="busy" @submit="uploadPhotos" />
     <button v-if="componentId" :disabled="busy" @click="togglePicker">
       {{ picking ? '返回相关资料' : '关联已有资料' }}
@@ -182,12 +191,12 @@ onMounted(() => void run(() => load()))
         if ((event.target as HTMLDetailsElement).open && !openedFiles.includes(item.id)) openedFiles.push(item.id)
       }">
         <summary>资料附件</summary>
-        <AttachmentList v-if="openedFiles.includes(item.id)" technical :path="`${path}/${item.id}/files`" />
+        <AttachmentList v-if="openedFiles.includes(item.id)" technical :component-id="componentId" @changed="emit('changed')" :path="`${path}/${item.id}/files`" />
       </details>
       <button v-if="componentId" :disabled="busy" @click="changeLink(item)">
         {{ picking ? '关联到此元器件' : '解除关联' }}
       </button>
-      <button v-else :disabled="busy || formVisible" @click="edit(item)">编辑</button>
+      <button v-if="!picking" :disabled="busy || formVisible" @click="edit(item)">编辑</button>
     </article>
     <button v-if="more && !formVisible" :disabled="busy" @click="run(() => load(true))">加载更多</button>
   </div>

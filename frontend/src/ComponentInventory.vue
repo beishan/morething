@@ -1,315 +1,272 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { readDetail } from './detail'
-import { csrfHeaders } from './auth'
 import VisionSettings from './VisionSettings.vue'
 import DatasheetImport from './DatasheetImport.vue'
 import ComponentAccess from './ComponentAccess.vue'
-import ModuleHeading from './ModuleHeading.vue'
 import ComponentDetail from './ComponentDetail.vue'
-import PhotoBatch from './PhotoBatch.vue'
-const manualPhotos = ref<InstanceType<typeof PhotoBatch>>()
+import ComponentCategories from './ComponentCategories.vue'
+import ComponentEditor from './ComponentEditor.vue'
 import Glyph from './Glyph.vue'
-import type { InventoryProfile as Profile, InventoryItem as Item } from './inventory'
+import { categoriesOf, workspacePath, write, type InventoryItem as Item, type Workspace } from './inventory'
 
 const props = defineProps<{ entryId?: string }>()
 const emit = defineEmits<{ updated: [item: Item] }>()
-const path = '/api/v1/components'
+const data = ref<Workspace>({ settings: { categories: [], cards: true, revision: 0 }, counts: [] })
+const cats = computed(() => categoriesOf(data.value))
+const filter = ref('')
+const keyword = ref('')
+const query = ref('')
+const low = ref(false)
 const items = ref<Item[]>([])
-const detailId = ref<string | null>(null)
-const visited = ref(new Set<string>())
-const settings = ref(false)
-const listing = computed(() => !props.entryId && !adding.value && !creating.value && !selected.value && !importing.value && !settings.value && !detailId.value)
-
+const current = ref<Item>()
+const page = ref<'list'|'detail'|'categories'|'editor'|'import'|'settings'>('list')
+const stockFirst = ref(false)
+const showingStock = ref(false)
+const titles = computed(() => ({
+  list: '元器件与库存', detail: showingStock.value ? '库存调整与流水' : '元件详情',
+  editor: editing.value ? '编辑元器件' : '新增元器件', categories: '分类与参数模板',
+  import: '从原始资料整理', settings: '库存设置',
+}))
+const editing = ref(false)
+const busy = ref(false)
+const error = ref('')
+const message = ref('')
+const more = ref(false)
+const initial = ref('')
+const ready = ref(false)
+const lowCount = computed(() => data.value.counts.reduce((s,c) => s + c.low, 0))
+const counts = computed(() => {
+  const totals = new Map<string, number>()
+  for (const c of data.value.counts) {
+    totals.set('', (totals.get('') || 0) + c.count)
+    if (c.name) totals.set(c.name, c.count)
+  }
+  for (const c of [...cats.value].reverse()) {
+    if (c.parent) totals.set(c.parent, (totals.get(c.parent) || 0) + (totals.get(c.name) || 0))
+  }
+  return totals
+})
 function syncItem(item: Item) {
   const existing = items.value.find(row => row.id === item.id)
   if (existing) Object.assign(existing, item)
+  if (current.value?.id === item.id) current.value = item
 }
 defineExpose({ syncItem })
 
-function balance(item: Item, quantity: number) {
-  item.quantity = quantity
-  emit('updated', item)
-}
-
-function inspect(id: string) {
-  visited.value.add(id)
-  detailId.value = id
-  window.scrollTo(0, 0)
-}
-
-const adding = ref(false)
-const importBusy = ref(false)
-const importing = ref<Item | 'new' | null>(null)
-const imported = ref('')
-const resourceRevision = ref(0)
-
-function afterImport(id: string) {
-  detailId.value = null
-  const fromNew = importing.value === 'new'
-  importing.value = null
-  adding.value = false
-  importBusy.value = false
-  imported.value = '原件已保存至元件 #' + id + '，可在「技术资料」中查看'
-  resourceRevision.value++
-  if (fromNew) {
-    keyword.value = ''
-    lowStock.value = false
-    search()
-  } else void load()
-}
-
-const selected = ref<Item | null>(null)
-const creating = ref(false)
-const keyword = ref('')
-const query = ref('')
-const lowStock = ref(false)
-const isLow = (item: Item) => item.minimumQuantity !== null && item.quantity < item.minimumQuantity
-const visibleItems = computed(() => lowStock.value ? items.value.filter(isLow) : items.value)
-const ready = ref(false)
-const busy = ref(false)
-const more = ref(false)
-const error = ref('')
-const pageSize = 20
-const form = ref<Profile>(blank())
-
-function blank(): Profile {
-  return { manufacturer: '', packageType: '', parameters: [], name: '', model: '', category: '', specification: '', storageLocation: '', minimumQuantity: null }
-}
-
-async function load(append = false) {
+async function run(fn: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
   error.value = ''
-  try {
-    if (props.entryId) {
-      const item = await readDetail<Item>('stock', props.entryId)
-      items.value = [item]
-      inspect(item.id)
-      if (imported.value) emit('updated', item)
-      return
-    }
-    const params = new URLSearchParams({ keyword: query.value, lowStock: String(lowStock.value) })
-    const last = append ? items.value.at(-1) : undefined
-    if (last) params.set('before', last.id)
-    const response = await fetch(`${path}?${params}`)
-    if (!response.ok) throw new Error()
-    const page: Item[] = await response.json()
-    items.value = [...(append ? items.value : []), ...page.slice(0, pageSize)]
-    more.value = page.length > pageSize
-    if (!items.value.some(item => item.id === detailId.value)) detailId.value = null
-    ready.value = true
-  } catch (failure) {
-    error.value = props.entryId && failure instanceof Error ? failure.message : '读取元器件失败，请重试'
-  } finally {
-    busy.value = false
-  }
+  try { await fn() }
+  catch (e) { error.value = e instanceof Error && e.message.includes('请') ? e.message : '操作失败，请检查网络后重试' }
+  finally { busy.value = false }
 }
-
-function search() {
+async function workspace() {
+  const r = await fetch(workspacePath)
+  if (!r.ok) throw new Error()
+  data.value = await r.json()
+  if (!cats.value.some(c => c.name === filter.value)) filter.value = ''
+  ready.value = true
+}
+function show(next: typeof page.value) {
+  page.value = next
+  showingStock.value = next === 'detail' && stockFirst.value
+  message.value = error.value = ''
+  window.scrollTo(0,0)
+}
+async function list(append = false) {
+  const params = new URLSearchParams({ keyword: query.value, lowStock: String(low.value) })
+  if (filter.value) params.set('category', filter.value)
+  if (append && items.value.length) params.set('before', items.value.at(-1)!.id)
+  const response = await fetch('/api/v1/components?' + params)
+  if (!response.ok) throw new Error()
+  const rows: Item[] = await response.json()
+  items.value = [...(append ? items.value : []), ...rows.slice(0,20)]
+  more.value = rows.length > 20
+}
+function search(name = filter.value) {
+  filter.value = name
   query.value = keyword.value.trim()
-  void load()
+  items.value = []
+  more.value = false
+  void run(() => list())
 }
-
-onMounted(() => void load())
-
-function edit(item: Item) {
-  selected.value = item
-  form.value = { name: item.name, model: item.model, category: item.category,
-    manufacturer: item.manufacturer, packageType: item.packageType, parameters: item.parameters.map(p => ({ ...p })),
-    specification: item.specification, storageLocation: item.storageLocation, minimumQuantity: item.minimumQuantity }
+function back() {
+  if (page.value === 'editor' && editing.value && current.value) return inspect(current.value.id)
+  show('list')
+  current.value = undefined
+  void run(async () => {
+    await workspace()
+    if (props.entryId) {
+      current.value = await readDetail<Item>('stock', props.entryId)
+      show('detail')
+    } else await list()
+  })
 }
-
-function closeForm() {
-  error.value = ''
-  selected.value = null
-  creating.value = false
-  if (adding.value) importing.value = null
-  adding.value = false
+function inspect(id: string, imported = false, stock = false) {
+  stockFirst.value = stock
+  void run(async () => {
+    const item = await readDetail<Item>('stock', id)
+    current.value = item
+    syncItem(item)
+    emit('updated', item)
+    show('detail')
+    if (imported) message.value = '原件已保存，可在「资料与笔记」查看'
+    await workspace()
+  })
 }
-
-async function save() {
-  if (busy.value || !form.value.name.trim()) return
-  busy.value = true
-  error.value = ''
-  try {
-    const headers = new Headers(await csrfHeaders())
-    headers.set('Content-Type', 'application/json')
-    const id = selected.value?.id
-    const model = form.value.model.trim()
-    if (model && model !== selected.value?.model.trim()) {
-      const check = await fetch('/api/v1/datasheets/matches?model=' + encodeURIComponent(model), { cache: 'no-store' })
-      if (!check.ok) throw new Error()
-      const { items: matches } = await check.json()
-      const other = matches.find((m: Item) => m.id !== id)
-      if (other && !window.confirm('已有同型号档案 #' + other.id + ' ' + other.name + ' ' + other.packageType +
-        '，是否继续单独保存？')) return
-    }
-    const response = await fetch(id ? `${path}/${id}` : path, {
-      method: id ? 'PUT' : 'POST', headers, body: JSON.stringify({ ...form.value, minimumQuantity: String(form.value.minimumQuantity ?? '') === ''
-        ? null : Number(form.value.minimumQuantity) }),
-    })
-    if (!response.ok) throw new Error()
-    const saved: Item = await response.json()
-    if (await manualPhotos.value?.upload(saved.id)) resourceRevision.value++
-    emit('updated', saved)
-    if (id) items.value = items.value.map(item => item.id === id ? saved : item)
-    else {
-      query.value = ''
-      keyword.value = ''
-      lowStock.value = false
-    }
-    closeForm()
-  } catch {
-    error.value = '保存元器件失败，请重试'
-  } finally {
-    busy.value = false
-  }
-  if (!error.value && !detailId.value) await load()
+function editor(edit = false, name = filter.value) {
+  initial.value = name
+  editing.value = edit
+  show('editor')
 }
+function saved(item: Item) {
+  if (!editing.value) { filter.value = keyword.value = query.value = ''; low.value = false }
+  stockFirst.value = false
+  current.value = item
+  syncItem(item)
+  emit('updated', item)
+  show('detail')
+  message.value = '元件已保存'
+}
+function changeView(cards: boolean) {
+  void run(async () => {
+    await write(workspacePath + '/view?cards=' + cards)
+    data.value.settings.cards = cards
+  })
+}
+onMounted(back)
 </script>
 
 <template>
-  <section>
-    <ModuleHeading icon="stock" title="元器件与库存" subtitle="元件档案、库存流水与采购记录">
-      <template v-if="listing">
-        <button :disabled="busy" @click="imported = ''; form = blank(); adding = true; importing = 'new'"><Glyph name="plus"/>添加元器件</button>
-      </template>
-    </ModuleHeading>
-    <p v-if="error" role="alert">{{ error }}
-      <button v-if="!creating && !selected" :disabled="busy" @click="load()">重新读取</button>
-    </p>
-    <p v-if="entryId && busy && !detailId" role="status">正在读取元器件</p>
-    <p v-if="entryId && imported" role="status">{{ imported }}</p>
-    <div v-if="settings" class="surface">
-      <button class="quiet" @click="settings = false">← 返回元件列表</button>
-      <h3>库存设置</h3>
-      <ComponentAccess />
-      <VisionSettings standalone :disabled="busy" />
-    </div>
-    <div v-if="adding" class="switches" role="group" aria-label="添加方式">
-      <button :disabled="busy || importBusy" :aria-pressed="!creating" @click="creating = false">从原始资料整理</button>
-      <button :disabled="busy || importBusy" :aria-pressed="creating" @click="creating = true">手工录入</button>
-    </div>
-    <div v-if="importing" v-show="!creating" class="surface">
-      <DatasheetImport :target="importing === 'new' ? undefined : importing"
-        @busy="value => importBusy = value" @close="importing = null; adding = false; importBusy = false" @saved="afterImport" />
-    </div>
-    <form class="profile" v-if="adding || selected" v-show="creating || selected" @submit.prevent="save">
-      <h3>{{ selected ? '编辑元器件' : '添加元器件' }}</h3>
-      <label>名称<input v-model="form.name" required maxlength="160" :disabled="busy"></label>
-      <label>型号<input v-model="form.model" maxlength="160" :disabled="busy"></label>
-      <label>厂商<input v-model="form.manufacturer" maxlength="160" :disabled="busy"></label>
-      <label>封装<input v-model="form.packageType" maxlength="80" placeholder="如 SOT-23" :disabled="busy"></label>
-      <label>分类<input v-model="form.category" maxlength="80" :disabled="busy"></label>
-      <label>收纳位置<input v-model="form.storageLocation" maxlength="160" :disabled="busy"></label>
-      <label>最低库存<input v-model.number="form.minimumQuantity" type="number" min="0" max="2147483647"
-        step="1" placeholder="留空时不提醒" :disabled="busy"></label>
-      <fieldset :disabled="busy">
-        <legend>技术参数</legend>
-        <div v-for="(p, i) in form.parameters" :key="i" class="parameter">
-          <label>参数名<input v-model="p.name" required pattern=".*\S.*" maxlength="80" placeholder="工作电压"></label>
-          <label>数值或描述<input v-model="p.value" required pattern=".*\S.*" maxlength="240" placeholder="2.7–5.5"></label>
-          <label>单位<input v-model="p.unit" maxlength="32" placeholder="V"></label>
-          <button type="button" :aria-label="'移除参数 ' + (i + 1)" @click="form.parameters.splice(i, 1)">移除</button>
-        </div>
-        <button v-if="form.parameters.length < 40" type="button"
-          @click="form.parameters.push({ name: '', value: '', unit: '' })">＋ 添加参数</button>
-      </fieldset>
-      <label class="wide">规格与说明<textarea v-model="form.specification" maxlength="4000" rows="3" :disabled="busy" /></label>
-      <PhotoBatch class="wide" ref="manualPhotos" :disabled="busy" />
-      <div class="actions">
-        <button :disabled="busy || !form.name.trim()" type="submit">保存档案</button>
-        <button :disabled="busy" type="button" @click="closeForm">取消</button>
+  <section class="inv">
+    <div class="inv-bar heading">
+      <h2>{{ titles[page] }}</h2>
+      <label v-if="showingStock && !entryId && items.length > 1">
+        <select :value="current?.id" :disabled="busy" aria-label="切换库存元件"
+          @change="event => inspect((event.target as HTMLSelectElement).value, false, true)">
+          <option v-if="current && !items.some(i => i.id === current?.id)" :value="current.id">{{ current.name }}</option>
+          <option v-for="i in items" :key="i.id" :value="i.id">{{ i.name }} · #{{ i.id }}</option>
+        </select>
+      </label>
+      <div v-if="page === 'list' && !entryId" class="inv-bar">
+        <button class="quiet" :disabled="busy" @click="show('settings')">库存设置</button>
+        <button class="quiet" :disabled="busy" @click="show('import')">从原始资料整理</button>
+        <button :disabled="busy || !ready || !cats.length" @click="editor()">＋ 新增元器件</button>
       </div>
-    </form>
-
-    <div v-if="listing" class="surface catalog">
-      <form class="lookup" @submit.prevent="search">
-        <input v-model="keyword" maxlength="160" type="search" :disabled="busy"
-          aria-label="搜索元器件" placeholder="搜索元件、型号或位置" title="搜索名称、型号、厂商、封装、参数或位置">
-        <button :disabled="busy" type="submit">搜索</button>
-      </form>
-      <div class="catalog-tools">
-        <div class="switches" role="group" aria-label="库存筛选">
-          <button :aria-pressed="!lowStock" :disabled="busy" @click="lowStock = false; search()">全部元件</button>
-          <button :aria-pressed="lowStock" :disabled="busy" @click="lowStock = true; search()">仅看低库存</button>
-        </div>
-        <button class="quiet" @click="settings = true">库存设置</button>
-      </div>
-      <p v-if="imported" role="status">{{ imported }}</p>
-      <p v-if="busy && !ready" role="status">正在读取元器件</p>
-      <p v-else-if="!visibleItems.length && !busy && !error" class="blank">{{ lowStock ? '没有符合条件的低库存元件' : '没有符合条件的元器件' }}</p>
-      <template v-if="visibleItems.length">
-        <div class="parts column-labels" aria-hidden="true">
-          <span>元件 / 型号</span><span>厂商 / 封装</span><span>收纳位置</span><span>库存 / 下限</span>
-        </div>
-        <button v-for="item in visibleItems" :key="item.id" class="parts part" @click="inspect(item.id)">
-          <span class="part-title">
-            <span class="part-icon"><Glyph name="stock" /></span>
-            <span><strong>{{ item.name }}</strong><small>{{ item.model || item.category || '—' }}</small></span>
-          </span>
-          <span class="maker">{{ item.manufacturer || '—' }}<small>{{ item.packageType }}</small></span>
-          <span class="location">{{ item.storageLocation || '未指定位置' }}</span>
-          <span class="quantity" :class="{ warning: isLow(item) }">
-            {{ item.quantity }} / {{ item.minimumQuantity ?? '—' }}
-            <small v-if="isLow(item)">低库存</small>
-          </span>
-          <Glyph name="next" />
+    </div>
+    <p v-if="error" role="alert">{{ error }} <button :disabled="busy" @click="back">重新读取</button></p>
+    <p v-if="message" role="status">{{ message }}</p>
+    <div v-if="page === 'settings'" class="surface">
+      <button class="quiet" @click="back">← 返回元件库</button>
+      <ComponentAccess /><VisionSettings standalone :disabled="busy" />
+    </div>
+    <ComponentCategories v-else-if="page === 'categories'" :data="data" :initial="filter"
+      @changed="next => data = next" @use="name => editor(false, name)" @back="back" />
+    <div v-else-if="page === 'import'" class="surface">
+      <DatasheetImport :target="current"
+        @close="current ? show('detail') : back()" @saved="id => inspect(id,true)" />
+    </div>
+    <ComponentEditor v-else-if="page === 'editor'" :cats="cats" :initial="initial" :item="editing ? current : undefined"
+      @saved="saved" @cancel="back" />
+    <ComponentDetail v-else-if="page === 'detail' && current" :key="current.id" :direct="!!entryId" :item="current" :stock-first="stockFirst"
+      @stock="active => showingStock = active" @edit="editor(true)" @back="back" @link="show('import')" @updated="item => { syncItem(item); emit('updated', item) }" />
+    <div v-else-if="!entryId" class="inv-layout">
+      <div class="surface inv-tree">
+        <div class="inv-bar"><strong>元件分类</strong><button class="quiet" :disabled="busy || !ready" @click="show('categories')">管理</button></div>
+        <button :disabled="busy" :aria-pressed="!filter" @click="search('')">全部元件 <small>{{ counts.get('') || 0 }}</small></button>
+        <button v-for="c in cats" :key="c.name" :disabled="busy" :aria-pressed="filter === c.name"
+          :style="{paddingLeft: 10 + Math.min(c.depth,4) * 12 + 'px'}" @click="search(c.name)">
+          <span>{{ c.depth ? '↳ ' : '' }}{{ c.name }}</span><small>{{ counts.get(c.name) || 0 }}</small>
         </button>
-      </template>
-      <button v-if="more" :disabled="busy" @click="load(true)">加载更多</button>
+        <select v-model="filter" aria-label="元件分类" :disabled="busy" @change="search()">
+          <option value="">全部元件</option><option v-for="c in cats" :key="c.name" :value="c.name">{{ c.name }}</option>
+        </select>
+      </div>
+      <div class="catalog">
+        <form class="lookup" @submit.prevent="search()">
+          <input v-model="keyword" type="search" maxlength="160" aria-label="搜索元器件" placeholder="名称、型号、位置或参数，如 阻值=10kΩ" :disabled="busy">
+          <button :disabled="busy">搜索</button>
+        </form>
+        <div class="inv-bar tools">
+          <button :aria-pressed="low" :disabled="busy" @click="low = !low; search()">低库存 {{ lowCount }}</button>
+          <div class="switches">
+            <button :disabled="busy" :aria-pressed="data.settings.cards" @click="changeView(true)">卡片</button>
+            <button :disabled="busy" :aria-pressed="!data.settings.cards" @click="changeView(false)">表格</button>
+          </div>
+        </div>
+        <p v-if="!items.length && !error" class="blank">{{ busy ? '正在读取…' : '暂无匹配元件' }}</p>
+        <div v-else :class="data.settings.cards ? 'tiles' : 'rows'">
+          <div v-for="item in items" :key="item.id" class="part-wrap">
+            <button class="part" :disabled="busy" @click="inspect(item.id)">
+              <span class="photo">
+                <img v-if="item.cover" :src="item.cover" loading="lazy" :alt="item.name">
+                <Glyph v-else name="stock"/>
+              </span>
+              <span class="identity">
+                <strong>{{ item.name }}</strong>
+                <small>{{ [item.model, item.category].filter(Boolean).join(' · ') || '未分类' }}</small>
+                <small v-if="!data.settings.cards">{{ [item.manufacturer,item.packageType,...item.parameters.slice(0,3).map(p => p.value + p.unit)].filter(Boolean).join(' · ') }}</small>
+              </span>
+              <span class="place">{{ item.storageLocation || '未分配' }}{{ item.locations.length > 1 ? ' 等 ' + item.locations.length + ' 处' : '' }}</span>
+              <strong class="quantity" :class="{ warning: item.minimumQuantity !== null && item.quantity < item.minimumQuantity }">
+                {{ item.quantity }} {{ item.unit }}<small v-if="item.minimumQuantity !== null && item.quantity < item.minimumQuantity">低库存</small>
+              </strong>
+            </button>
+            <button v-if="!data.settings.cards" class="quiet" :disabled="busy" @click="inspect(item.id, false, true)">调整</button>
+          </div>
+        </div>
+        <button v-if="more" class="quiet" :disabled="busy" @click="run(() => list(true))">加载更多</button>
+      </div>
     </div>
-    <template v-for="item in items" :key="item.id">
-      <ComponentDetail v-if="visited.has(item.id)" v-show="detailId === item.id && !selected && !importing"
-        :direct="!!entryId" :item="item" :resource-revision="resourceRevision" @edit="edit(item)" @back="detailId = null"
-        @link="imported = ''; importing = item" @balance="value => balance(item, value)" />
-    </template>
+    <p v-else-if="busy" role="status">正在读取…</p>
   </section>
 </template>
 
-<style scoped>
-.catalog-tools, .part-title { display: flex; align-items: center; gap: 12px; }
-.catalog-tools { justify-content: space-between; flex-wrap: wrap; margin: 20px 0; }
-.catalog-tools .switches { margin: 0; }
-.parts {
-  display: grid;
-  grid-template-columns: 2fr 1.3fr 1fr 1fr 20px;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
+<style>
+.inv { container-type:inline-size }
+.inv .inv-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.inv :is(h2,h3) { margin:0 }
+.inv .heading { margin-bottom:20px }
+.inv .inv-layout { display:grid; grid-template-columns:180px minmax(0,1fr); align-items:start; gap:16px; margin-top:14px }
+.inv .inv-layout > .surface { margin:0 }
+.inv .inv-tree { display:grid; gap:4px; padding:12px }
+.inv .inv-tree > button { display:flex; justify-content:space-between; align-items:center; text-align:left; gap:6px; padding:10px; overflow-wrap:anywhere }
+.inv .inv-tree > button[aria-pressed=false] { background:white; color:#475875 }
+.inv .inv-tree > button[aria-pressed=true], .inv .inv-tree > button:hover { background:#eaf1ff; color:#2055da; font-weight:600 }
+.inv .inv-tree select { display:none }
+.inv .inv-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); gap:14px; align-items:end }
+.inv .inv-fields > *, .inv .inv-layout > *, .inv .inv-bar > * { min-width:0 }
+.inv .tools { margin:12px 0 }
+.inv .tools .switches { margin:0 }
+.inv .tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px }
+.inv .catalog .part { display:grid; text-align:left; align-items:center; width:100%; gap:10px; grid-template-columns:1fr auto; background:white; color:var(--ink); padding:0 13px 14px; border-radius:13px; border:1px solid var(--line); overflow:hidden }
+.inv .catalog .part:hover { filter:none; box-shadow:0 4px 14px #17337314; border-color:#91b6fd }
+.inv .part > * { min-width:0; overflow-wrap:anywhere }
+.inv .part .photo { display:grid; place-items:center; background:linear-gradient(135deg,#f7faff,#e5ebf5); color:#809ac6; height:138px; margin:0 -13px; grid-column:1/-1 }
+.inv .photo img { width:100%; height:138px; object-fit:contain }
+.inv .photo svg { width:48px; height:48px }
+.inv .identity { grid-column:1/-1; display:grid; gap:5px }
+.inv .identity strong { font-size:15px }
+.inv .identity small,.inv .place { font-size:13px; color:var(--muted) }
+.inv .quantity { color:#2056d8; font-size:16px }
+.inv .warning { color:#ad4600 }
+.inv .warning small { display:block; font-size:12px }
+.inv .part-wrap { min-width:0 }
+.inv .tiles .part { height:100% }
+.inv .rows .part-wrap { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; background:white; padding-right:10px; border-bottom:1px solid var(--line) }
+.inv .rows .part { grid-template-columns:66px 2fr 1fr 80px; padding:12px; border-radius:0; border:0 }
+.inv .rows .part > * { grid-column:auto; margin:0 }
+.inv .rows .photo,.inv .rows img { height:60px; border-radius:8px }
+@container(max-width:860px) { .inv .tiles { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+@container(max-width:675px) {
+  .inv .inv-layout { grid-template-columns:1fr }
+  .inv .inv-tree:has(select) > button { display:none }
+  .inv .inv-tree select { display:block }
+  .inv .inv-tree:not(:has(select)) { display:flex; flex-wrap:wrap }
+  .inv .rows .part { grid-template-columns:45px minmax(0,1fr) auto; padding:8px; gap:6px }
+  .inv .rows .place { grid-column:2/-1; grid-row:2 }
 }
-.column-labels { background: #f5f8fc; color: var(--muted); padding: 10px 14px; font-size: 13px; border-radius: 8px; }
-.catalog .part {
-  text-align: left;
-  background: white;
-  color: var(--ink);
-  border-radius: 0;
-  border-bottom: 1px solid #edf1f8;
-  padding: 15px 14px;
-}
-.catalog .part:hover { background: #f4f8ff; filter: none; }
-.part-icon { display: grid; place-items: center; flex: none; color: #2861eb; background: #edf4ff; width: 38px; height: 38px; border-radius: 11px; }
-.part small { display: block; color: var(--muted); font-size: 13px; }
-.quantity { color: #067766; font-weight: 600; font-variant-numeric: tabular-nums; }
-.warning, .warning small { color: #b63d20; }
-.warning small { display: inline-block; margin-left: 4px; padding: 2px 6px; border-radius: 6px; background: #fff0e9; font-size: 12px; }
-.profile h3 { margin: 0; }
-.profile { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
-.profile :is(h3, fieldset, .wide, .actions) { grid-column: 1 / -1; }
-.profile :is(label, fieldset, textarea) { min-width: 0; }
-fieldset { border: 1px solid #d5dfea; border-radius: .5rem; }
-.parameter { display: grid; grid-template-columns: 2fr 2fr 1fr auto; gap: .5rem; align-items: end; margin-bottom: .75rem; }
-.parameter button, .actions button + button { background: #edf3f9; color: #214b78; }
-.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-@media (max-width: 990px) {
-  .parts { grid-template-columns: minmax(0,1fr) minmax(64px,auto) 18px; gap: 6px; }
-  .column-labels, .maker { display: none; }
-  .catalog .part { padding: 14px 0; }
-  .location { grid-row: 2; padding-left: 50px; color: var(--muted); font-size: 13px; }
-  .quantity { grid-row: 1 / 3; grid-column: 2; max-width: 90px; text-align: right; }
-  .part > svg { grid-row: 1 / 3; grid-column: 3; }
-  .parameter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+@container(max-width:415px) { .inv .tiles { grid-template-columns:1fr } }
 </style>

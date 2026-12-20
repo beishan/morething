@@ -24,6 +24,45 @@ class ComponentCatalog {
         this.jdbc = jdbc;
     }
 
+    List<Item> list(long owner, String keyword, long before, boolean lowStock, String categories) {
+        String query = text(keyword, 160, false);
+        if (query.matches("[^<>=!]+[<>=].+")) {
+            try {
+                var condition = ComponentFinder.Condition.parseQuery(query);
+                var matches = new java.util.ArrayList<Item>();
+                while (matches.size() < 21) {
+                    var batch = rows(owner, "", before, lowStock, categories);
+                    for (Item row : batch) {
+                        if (row.component().parameters().stream().anyMatch(p ->
+                                Electrical.name(p.name()).equals(condition.name())
+                                && condition.accepts(java.util.Map.of("value", p.value()), p.unit()))) {
+                            matches.add(row);
+                            if (matches.size() == 21) break;
+                        }
+                    }
+                    if (batch.size() < 21) break;
+                    before = Long.parseLong(batch.getLast().component().id());
+                }
+                return matches;
+            } catch (org.springframework.web.server.ResponseStatusException ignored) {
+                // A non-electrical expression can still be a literal model or description.
+            }
+        }
+        return rows(owner, query, before, lowStock, categories);
+    }
+
+    private List<Item> rows(long owner, String keyword, long before, boolean lowStock, String categories) {
+        return jdbc.query(SELECT_ITEM + """
+                WHERE owner_id = ? AND id < ? AND (NOT ? OR quantity < minimum_quantity)
+                    AND (?::text IS NULL OR jsonb_exists(?::jsonb, category))
+                    AND strpos(lower(concat_ws(' ', name, model, manufacturer, package_type, category,
+                        specification, storage_location, locations::text, (SELECT string_agg(concat_ws(' ',
+                        p->>'name', p->>'value', p->>'unit', concat(p->>'value', p->>'unit')), ' ')
+                        FROM jsonb_array_elements(parameters) p))), lower(?)) > 0
+                ORDER BY id DESC LIMIT 21
+                """, ITEM_ROW, owner, before, lowStock, categories, categories, text(keyword, 160, false));
+    }
+
     List<Component> search(long owner, String keyword, long before, boolean lowStock) {
         return jdbc.query("""
                 SELECT * FROM component WHERE owner_id = ? AND id < ?

@@ -2,10 +2,11 @@
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
 
-const { path, ordered, technical } = defineProps<{ path: string; ordered?: boolean; technical?: boolean }>()
+const emit = defineEmits<{ changed: [] }>()
+const { path, ordered, technical, componentId } = defineProps<{ path: string; ordered?: boolean; technical?: boolean; componentId?: string }>()
 const label = ref('')
 const accepted = 'image/jpeg,image/png,image/webp,application/pdf'
-const acceptedTechnical = accepted + ',.step,.stp,.stl,.obj,.3mf,.fcstd,.scad'
+const acceptedTechnical = accepted + ',.step,.stp,.stl,.obj,.3mf,.fcstd,.scad,.txt,.json,.md,.ino,.py,.h,.cpp,.c,.zip,.docx'
 interface Attachment { id: string; name: string; mediaType: string; sizeBytes: number; label?: string }
 const files = ref<Attachment[]>([])
 const pending = ref<File[]>([])
@@ -19,6 +20,18 @@ const photos = computed(() => files.value.filter(file => file.mediaType.startsWi
 const photoIndex = computed(() => photos.value.findIndex(file => file.id === activePhotoId.value))
 const activePhoto = computed(() => photos.value[photoIndex.value])
 const feedback = ref('')
+
+async function setCover(id: string) {
+  busy.value = true
+  error.value = ''
+  try {
+    const r = await fetch('/api/v1/components/' + componentId + '/cover/' + id, { method: 'PUT', headers: await csrfHeaders() })
+    if (!r.ok) throw new Error()
+    emit('changed')
+    feedback.value = '已设为元件封面'
+  } catch { error.value = '封面设置失败，请重试' }
+  finally { busy.value = false }
+}
 
 function viewPdf(file: Attachment) {
   activePhotoId.value = null
@@ -73,10 +86,11 @@ async function upload() {
       if (technical && label.value.trim()) body.append('label', label.value.trim())
       const response = await fetch(path, { method: 'POST', headers, body })
       if (response.status === 415) throw new Error(technical
-        ? '文件格式不受支持，请选择 JPEG、PNG、WebP、PDF 或支持的模型格式'
+        ? '文件格式不受支持，请检查文件类型和文本编码'
         : '文件格式不受支持，请选择 JPEG、PNG、WebP 或 PDF')
       if (!response.ok) throw new Error('上传失败，剩余附件可重试')
       files.value.push(await response.json())
+      emit('changed')
       pending.value.shift()
     }
     label.value = ''
@@ -156,6 +170,7 @@ onMounted(() => void load())
           <a :href="`${path}/${file.id}`">下载 PDF</a>
         </div>
         <a v-else :href="`${path}/${file.id}`">下载 {{ file.name }}</a>
+        <button v-if="componentId && file.mediaType.startsWith('image/')" type="button" class="quiet" :disabled="busy" @click="setCover(file.id)">设为封面</button>
         <p v-if="file.label && file.mediaType.startsWith('image/')">{{ file.name }}</p>
         <div v-if="ordered" class="controls">
           <button type="button" :aria-label="`前移 ${file.name}`" :disabled="busy || index === 0"

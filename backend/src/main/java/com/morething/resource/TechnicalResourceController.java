@@ -85,13 +85,17 @@ class TechnicalResourceController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    TechnicalResource create(Principal principal, @RequestBody Input input) {
+    @org.springframework.transaction.annotation.Transactional
+    public TechnicalResource create(Principal principal, @RequestBody Input input,
+                                    @RequestParam(required = false) Long componentId) {
         Input checked = check(input);
-        return jdbc.queryForObject("""
+        TechnicalResource saved = jdbc.queryForObject("""
                 INSERT INTO technical_resource (owner_id, title, kind, model, content, source_url)
                 VALUES (?, ?, ?, ?, ?, ?) RETURNING id, title, kind, model, content, source_url
                 """, RESOURCE_ROW, owner(principal), checked.title(), checked.kind().name(),
                 checked.model(), checked.content(), checked.sourceUrl());
+        if (componentId != null) link(principal, Long.parseLong(saved.id()), componentId);
+        return saved;
     }
 
     @PutMapping("/{id}")

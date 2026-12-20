@@ -68,11 +68,12 @@ class ComponentPurchaseController {
                 .orElseThrow(InventoryController::missing);
 
         var prior = jdbc.query("""
-                SELECT m.quantity FROM component_purchase_receipt r JOIN stock_movement m ON m.id = r.movement_id
+                SELECT m.quantity, m.location FROM component_purchase_receipt r JOIN stock_movement m ON m.id = r.movement_id
                 WHERE r.owner_id = ? AND r.component_id = ? AND r.purchase_id = ? AND r.request_key = ?
-                """, (row, index) -> row.getInt("quantity"), ownerId, componentId, purchaseId, input.requestKey());
+                """, (row, index) -> new Location(row.getString("location"), row.getInt("quantity")), ownerId, componentId, purchaseId, input.requestKey());
         if (!prior.isEmpty()) {
-            if (prior.getFirst() != quantity) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            if (prior.getFirst().quantity() != quantity
+                    || (input.location() != null && !input.location().equals(prior.getFirst().name()))) throw new ResponseStatusException(HttpStatus.CONFLICT);
             return new ReceiptResult(order, ledger.balance(ownerId, componentId, false));
         }
         if (quantity > order.orderedQuantity() - order.receivedQuantity()) {
@@ -80,7 +81,7 @@ class ComponentPurchaseController {
         }
 
         MovementResult posted = ledger.post(ownerId, componentId, UUID.randomUUID(), Kind.RECEIPT,
-                quantity, "采购到货 #" + purchaseId, null);
+                quantity, "采购到货 #" + purchaseId, null, input.location(), null);
         jdbc.update("""
                 INSERT INTO component_purchase_receipt (owner_id, component_id, purchase_id, request_key, movement_id)
                 VALUES (?, ?, ?, ?, ?)
@@ -101,7 +102,7 @@ class ComponentPurchaseController {
                 .stream().findFirst().orElseThrow(InventoryController::missing);
     }
 
-    private static String validUrl(String url) {
+    static String validUrl(String url) {
         if (url.isEmpty()) return url;
         try {
             URI uri = URI.create(url);
@@ -116,7 +117,7 @@ class ComponentPurchaseController {
     }
 
     record Order(LocalDate purchasedOn, String vendor, String purchaseUrl, BigDecimal orderedQuantity) {}
-    record Receipt(UUID requestKey, BigDecimal quantity) {}
+    record Receipt(UUID requestKey, BigDecimal quantity, String location) {}
     record Purchase(String id, LocalDate purchasedOn, String vendor, String purchaseUrl,
                     int orderedQuantity, int receivedQuantity) {}
     record ReceiptResult(Purchase purchase, int quantity) {}
