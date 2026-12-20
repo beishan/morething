@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { csrfHeaders } from './auth'
+import { write } from './inventory'
 import { sourceKind } from './productSource'
 
-const props = defineProps<{ disabled: boolean; standalone?: boolean }>()
+const props = defineProps<{ disabled: boolean; standalone?: boolean; chooseCover?: boolean }>()
 const emit = defineEmits<{ submit: []; change: [] }>()
 const panel = ref<HTMLElement>()
 const reading = ref(false)
 const picker = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const queue = ref<{ file: File; url: string }[]>([])
+const selectedUrl = ref('')
+const coverUrl = computed(() => selectedUrl.value || queue.value[0]?.url)
+let pendingCover: { album: string; fileId?: string } | undefined
 const warning = ref('')
 const total = ref(0)
 const failed = ref('')
@@ -73,20 +77,45 @@ function add(files: File[]) {
 }
 
 function remove(index: number) {
-  URL.revokeObjectURL(queue.value.splice(index, 1)[0].url)
+  const [item] = queue.value.splice(index, 1)
+  if (selectedUrl.value === item.url) selectedUrl.value = ''
+  URL.revokeObjectURL(item.url)
   emit('change')
 }
 
 function clear() {
   for (const item of queue.value) URL.revokeObjectURL(item.url)
   queue.value = []
+  selectedUrl.value = ''
+  pendingCover = undefined
   warning.value = ''
 }
 
 onBeforeUnmount(clear)
 
+async function saveCover(componentId: string) {
+  if (!pendingCover) return
+  try {
+    // Creating an album returns only its ID. Its files are listed in ascending ID order.
+    if (!pendingCover.fileId) {
+      const response = await fetch('/api/v1/resources/' + pendingCover.album + '/files')
+      if (!response.ok) throw new Error()
+      pendingCover.fileId = (await response.json())[0]?.id
+      if (!pendingCover.fileId) throw new Error()
+    }
+    await write('/api/v1/components/' + componentId + '/cover/' + pendingCover.fileId)
+    pendingCover = undefined
+  } catch {
+    throw new Error('图片已上传，封面设置失败，请重试。')
+  }
+}
+
 async function upload(componentId: string, resourceId?: string) {
-  if (!queue.value.length) return
+  if (!queue.value.length) {
+    await saveCover(componentId)
+    return
+  }
+  const chosen = props.chooseCover ? coverUrl.value : undefined
   total.value = queue.value.length
   dialog.value!.showModal()
   let headers: HeadersInit | undefined
@@ -102,7 +131,14 @@ async function upload(componentId: string, resourceId?: string) {
         headers ??= await csrfHeaders()
         const response = await fetch('/api/v1/resources/' + path, { method: 'POST', headers, body })
         if (!response.ok) throw new Error()
-        if (!resourceId) resourceId = (await response.json()).id
+        if (!resourceId) {
+          const album: { id: string } = await response.json()
+          resourceId = album.id
+          // Keep the first successful image as fallback if the chosen upload is skipped.
+          if (chosen) pendingCover = { album: album.id }
+        } else if (chosen === queue.value[0].url) {
+          pendingCover = { album: resourceId, fileId: (await response.json()).id }
+        }
       } catch {
         headers = undefined
         failed.value = file.name
@@ -111,6 +147,7 @@ async function upload(componentId: string, resourceId?: string) {
       }
       remove(0)
     }
+    await saveCover(componentId)
     return resourceId
   } finally {
     dialog.value?.close()
@@ -141,11 +178,17 @@ defineExpose({ add, clear, upload, queue })
     <small>可按 Ctrl+V 或 ⌘V 粘贴截图。支持 JPG、PNG、WebP，每张最多 10 MB。仅保存原图，不参与识别。</small>
     <p v-if="warning" role="alert">{{ warning }}</p>
     <div v-if="queue.length" class="thumbnails">
-      <figure v-for="(item, i) in queue" :key="item.url">
+      <figure v-for="(item, i) in queue" :key="item.url" :class="{ selected: chooseCover && item.url === coverUrl }">
         <a :href="item.url" target="_blank" rel="noopener">
           <img loading="lazy" :src="item.url" :alt="item.file.name">
         </a>
-        <button type="button" :disabled="disabled" :aria-label="'移除图片 ' + (i+1)" @click="remove(i)">×</button>
+        <button type="button" class="remove" :disabled="disabled" :aria-label="'移除图片 ' + (i+1)" @click="remove(i)">×</button>
+        <button v-if="chooseCover" type="button" class="btn btn-xs w-full my-1"
+          :class="item.url === coverUrl ? 'btn-primary' : 'btn-ghost text-primary'"
+          :aria-pressed="item.url === coverUrl" :aria-label="'将图片 ' + (i+1) + ' 设为封面'"
+          :disabled="disabled" @click="selectedUrl = item.url; emit('change')">
+          {{ item.url === coverUrl ? '✓ 封面' : '设为封面' }}
+        </button>
         <figcaption :title="item.file.name">{{ item.file.name }}</figcaption>
       </figure>
     </div>
@@ -174,7 +217,8 @@ defineExpose({ add, clear, upload, queue })
 .thumbnails { display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:12px; max-height:320px; overflow:auto }
 figure { margin:0; position:relative; min-width:0 }
 figure img { width:100%; height:96px; object-fit:contain; border-radius:10px; background:white }
-figure button { position:absolute; right:4px; top:4px; width:28px; height:28px; min-height:0; padding:0; border-radius:50%; color:white; background:#11254dcc }
+figure.selected img { outline:2px solid var(--color-primary); outline-offset:-2px }
+figure .remove { position:absolute; right:4px; top:4px; width:28px; height:28px; min-height:0; padding:0; border-radius:50%; color:white; background:#11254dcc }
 figcaption { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px }
 dialog { margin:auto; width:min(390px,90vw); padding:24px; border:0; border-radius:16px; color:inherit; background:white }
 dialog::backdrop { background:#10224066 }
