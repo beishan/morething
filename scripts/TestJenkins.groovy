@@ -26,6 +26,10 @@ def runCase(Map inputs, boolean hasScm) {
     def action = inputs.ACTION ?: 'verify'
     assert settings.findAll { it.startsWith('NAS_DATA_PATH=') } ==
         (action == 'verify' ? [] : ['NAS_DATA_PATH=' + (inputs.NAS_DATA_PATH ?: '').trim()])
+    for (key in ['PUID', 'PGID']) {
+        assert settings.findAll { it.startsWith(key + '=') } ==
+            (action == 'verify' ? [] : [key + '=' + (inputs[key] ?: '').trim()])
+    }
     assert checkouts.size() == 1
     if (hasScm && !inputs.GIT_CREDENTIALS_ID) {
         assert checkouts.first() == 'configured-scm'
@@ -43,6 +47,7 @@ def runCase(Map inputs, boolean hasScm) {
 
 runCase([:], false)
 for (action in ['verify', 'deploy', 'rollback']) {
+    runCase([ACTION: action, PUID: ' 1026 ', PGID: '100'], true)
     runCase([ACTION: action, NAS_DATA_PATH: ' /volume2/我的资料/More Thing '], false)
     runCase([ACTION: action], false)
     runCase([ACTION: action], true)

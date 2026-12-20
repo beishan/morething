@@ -50,6 +50,8 @@ rollback
 | ACTION = deploy | 先执行上述验证，再绑定生产凭据、升级并检查。检查失败尝试自动恢复 |
 | ACTION = rollback | 使用本机上一组应用镜像和当前配置，不重新构建 |
 | NAS_DATA_PATH | 字符串参数。deploy 和 rollback 时填 NAS 宿主机已有的附件目录绝对路径。优先于生产凭据中的 MORETHING_FILES_VOLUME。verify 忽略此参数。 |
+| PUID | 字符串参数。后端在 NAS 使用的用户数字 ID，新部署默认 1000。 |
+| PGID | 字符串参数。后端在 NAS 使用的主组数字 ID，新部署默认 1001。 |
 | GIT_CREDENTIALS_ID | 可选。填写已有 Git SSH 凭据的 ID，不填写私钥内容。显式配置后直接用 git 步骤检出主线 |
 | NAS_HOST | 可选。只填 Jenkins 可直连的 NAS 主机名或 IPv4。填写后检查 http://主机:端口/api/health，留空仍检查容器内首页和接口 |
 | FRONTEND_PORT | 可选。覆盖 Secret file 的同名值，默认 8391。后续发布和回退要沿用同一配置 |
@@ -65,7 +67,13 @@ rollback
 - 空库填写 MORETHING_BOOTSTRAP_USERNAME 和独立的 MORETHING_BOOTSTRAP_PASSWORD。账号 3–64 个字母、数字、点、下划线或连字符，密码至少 12 字符且不超过 72 个 UTF-8 字节。含 $ 或 # 的值使用 Compose 单引号字面量。首次登录成功后清空这两项，更新凭据并重新 deploy。已有账户不会被初始化参数重置。
 - 仅 NAS 本机反代时保留 FRONTEND_BIND=127.0.0.1，NAS_HOST 留空。需要局域网直连时将 FRONTEND_BIND 改成 NAS 实际局域网 IPv4，选择空闲的 FRONTEND_PORT，并用 NAS 防火墙限制访问。NAS_HOST 可填相同 IP。Jenkins 容器内的 127.0.0.1 指向自身。使用 HTTPS 入口时设置 MORETHING_SECURE_COOKIE=true，并为反代放行 11 MB 请求体和至少 115 秒上游读取超时。若使用已有 MORETHING_HEALTH_URL，应指向返回就绪 JSON 的固定地址，NAS_HOST 优先。
 - 在 Jenkins 任务「配置 → 参数化构建过程 → 添加参数 → 字符串参数」中添加 `NAS_DATA_PATH`，保存后在「Build with Parameters」填写。可以将本机实际路径设为任务默认值。使用正斜杠，不加引号，不带末尾反斜杠。只允许可信人员修改发布参数。留空时沿用生产凭据的 `MORETHING_FILES_VOLUME`，若凭据为空或仍写着 `manual_files`，发布会停止并提示填写路径。
-- 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授予 UID 10001 或 `MORETHING_DATA_GID` 对应数字组读写和目录遍历权限。不要用 Jenkins 工作区或公开共享目录。缺目录、权限不足或运行实例路径不同都会阻止发布。旧附件卷按下节迁移。
+- 数据库保留在卷 `morething_postgres_data`。Jenkins 生产任务叠加 [NAS 配置](../docker/docker-compose.nas.yml)，把 NAS 宿主机目录直接绑定到后端 `/app/data`。请在 NAS 确认真正的存储卷已挂载，预建专用目录，授权给后端用户、主组或生产凭据中的附加组 `MORETHING_DATA_GID`（默认 10001）。不要用 Jenkins 工作区或公开共享目录。缺目录、权限不足或运行实例路径不同都会阻止发布。旧附件卷按下节迁移。
+
+### 排查附件目录权限
+
+1. 在 NAS 宿主机运行 `ls -ldn "/实际附件目录"`，检查目录的数字属主和组。用 `id 用户名` 查看计划授权的 NAS 用户 UID、主组 GID 与附加组。确认该用户可读取、创建、删除文件和进入目录。已有的 `manual-files` 和 `technical-files` 子目录及历史原件也要检查。NAS ACL 可能另有限制。
+2. 在任务配置添加两个字符串参数 `PUID` 和 `PGID`，发布时一起填入授权用户的 UID 和主组 GID。仅允许 1 至 2147483647。两项都留空且已有绑定目录的后端容器时，沿用原容器数字身份。旧实例若仍使用 10001 且权限不足，请明确填入两项。仅填一项时另一项采用新部署默认值。不要选择 root 或开放全员写权限。
+3. 预检日志中 `owner`、`mode` 是目录的属主、组和权限，`UID`、`GID`、`groups` 是后端实际使用的身份。若 Docker 未能挂载，先核对宿主机路径。若创建或删除临时文件失败，请核对对应目录的 ACL、只读设置及空间。脚本不会修改 NAS 目录属主或权限。
 - MORETHING_VISION_* 默认留空或沿用模板。配置外部模型前核对[所发内容和授权](vision-service.md)。发布验证不调用外部 AI。
 
 ### 首次启动时后端反复重启
@@ -85,10 +93,11 @@ docker logs --tail 300 morething-backend-1 2>&1 | grep -Fq 'Bootstrap requires' 
 只适用于使用 `morething_manual_files` 的旧实例。全新部署和已使用同一 NAS 路径的实例跳过本节。不要删除旧卷。先核对后端 `/app/data` 当前挂载、附件数量及可用空间。准备专用空目录，并在发版时填入同一绝对路径。维护期间禁止并行发布。
 
 1. 暂停业务写入，停止 MoreThing 前端和后端并保留容器，数据库继续运行。按第 4 节备份数据库和旧卷。在能连接同一 NAS Docker 的受信任节点进入仓库根目录。
-2. 使用以下命令复制再校验。第二个参数为 NAS 路径，第三个为数字组。脚本从已停止的后端获取镜像，使用 UID 10001 只读挂载源卷，仅处理 `manual-files` 和 `technical-files` 中的原件。复制不会覆盖已有文件。重复执行时校验已有文件，遇到内容不符、不可读或符号链接会中止。检查报告的文件数与旧卷一致。
+2. 使用以下命令复制再校验。请把示例 PUID、PGID 和第三个参数（附加组）换成发版使用的数字。该身份须能读取旧卷、写入目标目录。脚本从已停止的后端获取镜像，只读挂载源卷，仅处理 `manual-files` 和 `technical-files` 中的原件。复制不会覆盖已有文件。重复执行时校验已有文件，遇到内容不符、不可读或符号链接会中止。检查报告的文件数与旧卷一致。
 
 ```sh
 read -r -p 'NAS 附件目录绝对路径 ' NAS_DATA_PATH
+export PUID=1000 PGID=1001
 bash scripts/nas-files.sh copy "$NAS_DATA_PATH" 10001
 bash scripts/nas-files.sh verify "$NAS_DATA_PATH" 10001
 ```

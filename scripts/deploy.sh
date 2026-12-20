@@ -109,6 +109,20 @@ if [[ "$project" == morething ]]; then
     MORETHING_FILES_VOLUME=$(release_nas_path)
     export MORETHING_FILES_VOLUME
     compose_files+=(-f docker/docker-compose.nas.yml)
+    # Preserve the identity that owns an existing bind mount on upgrades and rollback.
+    if [[ -z "${PUID:-}" && -z "${PGID:-}" ]]; then
+        existing_backend=$(compose ps -aq backend)
+        if [[ -n "$existing_backend" ]]; then
+            identity=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/app/data") (eq .Type "bind")}}{{$.Config.User}}{{end}}{{end}}' "$existing_backend")
+            if [[ "$identity" =~ ^([0-9]+):([0-9]+)$ ]]; then
+                PUID=${BASH_REMATCH[1]}
+                PGID=${BASH_REMATCH[2]}
+            fi
+        fi
+    fi
+    gid=$(setting MORETHING_DATA_GID)
+    gid=${gid:-10001}
+    nas_identity "$gid"
 else
     export MORETHING_FILES_VOLUME=manual_files
 fi
@@ -130,19 +144,18 @@ if [[ "$action" == check ]]; then check; exit; fi
 previous_backend=$(current_image backend)
 previous_frontend=$(current_image frontend)
 volume=$MORETHING_FILES_VOLUME
-gid=$(setting MORETHING_DATA_GID)
-gid=${gid:-10001}
-[[ "$gid" =~ ^[0-9]{1,10}$ ]] || { echo 'MORETHING_DATA_GID 必须是数字' >&2; exit 2; }
 if [[ "$volume" != manual_files ]]; then
     # --mount rejects missing host paths instead of creating an empty root-owned folder.
-    docker run --rm --network none --pull never --group-add "$gid" \
+    docker run --rm -i --network none --pull never --user "$PUID:$PGID" --group-add "$gid" \
         --mount "type=bind,source=$volume,target=/app/data" --entrypoint sh "$BACKEND_IMAGE" \
-        -ec 'for dir in /app/data /app/data/manual-files /app/data/technical-files; do
-            if [ -e "$dir" ] || [ -L "$dir" ]; then
-                [ -d "$dir" ] && [ ! -L "$dir" ] && [ -r "$dir" ] || exit 1
-                file=$(mktemp "$dir/.morething-check.XXXXXXXX"); rm -f "$file"
+        -s < scripts/check-nas-access.sh || {
+            if [[ $? == 125 ]]; then
+                echo 'Docker 未能启动预检容器，请先核对 NAS_DATA_PATH 在 Docker 宿主机上是否存在及上方挂载错误。' >&2
+            else
+                echo "附件预检失败，请核对 PUID=$PUID、PGID=$PGID、附加组 $gid，以及对应目录读写和遍历权限。" >&2
             fi
-        done' || { echo '请核对 NAS_DATA_PATH。目录必须已存在于 Docker 宿主机，且后端 UID 10001 或配置的用户组有读写权限。' >&2; exit 1; }
+            exit 1
+        }
 fi
 if [[ -n "$previous_backend" ]]; then
     previous_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$(compose ps -q backend)")

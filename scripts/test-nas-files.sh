@@ -3,6 +3,21 @@
 set -euo pipefail
 : "${BACKEND_IMAGE:?Missing backend image}"
 source scripts/nas-path.sh
+unset PUID PGID
+nas_identity 10001
+[[ "$PUID:$PGID" == 1000:1001 ]]
+for bad in 0 -1 01 admin 2147483648; do
+    if PUID="$bad" nas_identity 10001 2>/dev/null; then exit 1; fi
+    if PGID="$bad" nas_identity 10001 2>/dev/null; then exit 1; fi
+    if nas_identity "$bad" 2>/dev/null; then exit 1; fi
+done
+probe() {
+    docker run --rm -i --pull never --network none --user "$1" --group-add 10001 \
+        --tmpfs "/app/data:$2" --entrypoint sh "$BACKEND_IMAGE" -s < scripts/check-nas-access.sh
+}
+probe 1000:1001 uid=1000,gid=1001,mode=0700
+probe 1026:100 uid=2000,gid=10001,mode=0770
+if probe 1000:1001 uid=2000,gid=2000,mode=0700 2>/dev/null; then exit 1; fi
 setting() { [[ "$1" == MORETHING_FILES_VOLUME ]] && printf '%s\n' "$fallback"; }
 fallback=/configured/data
 [[ "$(NAS_DATA_PATH='/volume2/More Thing/' release_nas_path)" == '/volume2/More Thing' ]]

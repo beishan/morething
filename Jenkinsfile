@@ -21,6 +21,8 @@ def registry = (params.NPM_REGISTRY ?: '').trim()
 def port = (params.FRONTEND_PORT ?: '').trim()
 def host = (params.NAS_HOST ?: '').trim()
 def dataPath = (params.NAS_DATA_PATH ?: '').trim()
+def puid = (params.PUID ?: '').trim()
+def pgid = (params.PGID ?: '').trim()
 
 node {
     def verifyTags = false
@@ -54,6 +56,7 @@ node {
                     bash -n scripts/deploy.sh
                     bash -n scripts/nas-files.sh
                     bash -n scripts/nas-path.sh
+                    sh -n scripts/check-nas-access.sh
                     sh -n scripts/check-originals.sh
                     bash -n scripts/verify.sh
                 '''
@@ -75,6 +78,7 @@ node {
             if (action != 'verify') {
                 stage(action == 'deploy' ? 'Deploy and check' : 'Restore and check') {
                     withEnv(["NAS_PORT=${port}", "NAS_HOST=${host}", "NAS_DATA_PATH=${dataPath}",
+                             "PUID=${puid}", "PGID=${pgid}",
                              "RELEASE_ACTION=${action}", 'MORETHING_TEST_PROJECT=']) {
                         withCredentials([file(credentialsId: 'morething-production-env', variable: 'MORETHING_ENV_FILE')]) {
                             sh 'bash scripts/deploy.sh "$RELEASE_ACTION" "$MORETHING_ENV_FILE"'

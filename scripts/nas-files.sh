@@ -8,7 +8,7 @@ image=${4:-}
 [[ "$action" == copy || "$action" == verify ]] || { echo 'Usage: bash scripts/nas-files.sh copy|verify NAS_DATA_PATH [GID [IMAGE]]' >&2; exit 2; }
 source scripts/nas-path.sh
 validate_nas_path "$target"
-[[ "$gid" =~ ^[0-9]{1,10}$ ]] || exit 2
+nas_identity "$gid"
 volume=morething_manual_files
 docker volume inspect "$volume" >/dev/null
 writers=$(docker ps -q --filter "volume=$volume")
@@ -20,7 +20,7 @@ if [[ -z "$image" ]]; then
 fi
 access=,readonly
 if [[ "$action" == copy ]]; then access=; fi
-docker run --rm -i --pull never --network none --user 10001:10001 --group-add "$gid" \
+docker run --rm -i --pull never --network none --user "$PUID:$PGID" --group-add "$gid" \
     --mount "type=volume,source=$volume,target=/old,readonly,volume-nocopy" \
     --mount "type=bind,source=$target,target=/nas$access" \
     --entrypoint sh "$image" -es -- "$action" < scripts/check-originals.sh

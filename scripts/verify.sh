@@ -4,7 +4,7 @@ set -euo pipefail
 set +x
 umask 077
 : "${BACKEND_IMAGE:?Missing backend image}" "${FRONTEND_IMAGE:?Missing frontend image}"
-unset NAS_PORT NAS_HOST NAS_DATA_PATH MORETHING_HEALTH_URL FRONTEND_BIND FRONTEND_PORT MORETHING_FILES_VOLUME MORETHING_DATA_GID
+unset NAS_PORT NAS_HOST NAS_DATA_PATH PUID PGID MORETHING_HEALTH_URL FRONTEND_BIND FRONTEND_PORT MORETHING_FILES_VOLUME MORETHING_DATA_GID
 random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 export MORETHING_TEST_PROJECT="morething-test-$(random_hex 8)"
 [[ "$MORETHING_TEST_PROJECT" =~ ^morething-test-[a-f0-9]{16}$ ]] || exit 1

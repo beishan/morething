@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+nas_identity() {
+    local value
+    export PUID=${PUID:-1000} PGID=${PGID:-1001}
+    for value in "$PUID" "$PGID" "$1"; do
+        if [[ ! "$value" =~ ^[1-9][0-9]{0,9}$ ]] || (( value > 2147483647 )); then
+            echo 'PUID、PGID 和 MORETHING_DATA_GID 必须是 1 到 2147483647 之间的数字，不能使用 root。' >&2
+            return 2
+        fi
+    done
+}
+
 release_nas_path() {
     local path=${NAS_DATA_PATH:-}
     if [[ -z "$path" ]]; then path=$(setting MORETHING_FILES_VOLUME) || return 2; fi
